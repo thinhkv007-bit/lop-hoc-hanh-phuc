@@ -1,0 +1,394 @@
+import { useState } from 'react'
+
+function toLocalYMD(date = new Date()) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatVNDate(ymd) {
+  if (!ymd) return ''
+  const [y, m, d] = ymd.split('-')
+  if (!y || !m || !d) return ymd
+  return `${d}/${m}/${y}`
+}
+
+function getCurrentWeekRange() {
+  const now = new Date()
+  const day = now.getDay()
+  const diffToMonday = day === 0 ? 6 : day - 1
+  const monday = new Date(now)
+  monday.setDate(now.getDate() - diffToMonday)
+  const sunday = new Date(monday)
+  sunday.setDate(monday.getDate() + 6)
+  return { start: toLocalYMD(monday), end: toLocalYMD(sunday) }
+}
+
+function getCurrentMonthRange() {
+  const now = new Date()
+  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1)
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0)
+  return { start: toLocalYMD(firstDay), end: toLocalYMD(lastDay) }
+}
+
+export default function MemberDashboard({ memberData, onRefresh, isRefreshing }) {
+  const [timeFilter, setTimeFilter] = useState('ALL') // 'ALL' | 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM'
+  const [customStartDate, setCustomStartDate] = useState(() => getCurrentWeekRange().start)
+  const [customEndDate, setCustomEndDate] = useState(() => getCurrentWeekRange().end)
+
+  const student = memberData?.student || {}
+  const classInfo = memberData?.classInfo || {}
+  const allLogs = memberData?.logs || []
+
+  const todayStr = toLocalYMD()
+  const weekRange = getCurrentWeekRange()
+  const monthRange = getCurrentMonthRange()
+
+  const isInvalidCustomRange =
+    timeFilter === 'CUSTOM' &&
+    Boolean(customStartDate) &&
+    Boolean(customEndDate) &&
+    customStartDate > customEndDate
+
+  function handleSelectPreset(preset) {
+    setTimeFilter(preset)
+    if (preset === 'TODAY') {
+      setCustomStartDate(todayStr)
+      setCustomEndDate(todayStr)
+    } else if (preset === 'THIS_WEEK') {
+      setCustomStartDate(weekRange.start)
+      setCustomEndDate(weekRange.end)
+    } else if (preset === 'THIS_MONTH') {
+      setCustomStartDate(monthRange.start)
+      setCustomEndDate(monthRange.end)
+    }
+  }
+
+  const filteredLogs = allLogs.filter((log) => {
+    const d = log.score_date
+    if (!d) return false
+    if (timeFilter === 'TODAY') return d === todayStr
+    if (timeFilter === 'THIS_WEEK') return d >= weekRange.start && d <= weekRange.end
+    if (timeFilter === 'THIS_MONTH') return d >= monthRange.start && d <= monthRange.end
+    if (timeFilter === 'CUSTOM') {
+      if (customStartDate && d < customStartDate) return false
+      if (customEndDate && d > customEndDate) return false
+      return true
+    }
+    return true
+  })
+
+  const totalPlus = filteredLogs
+    .filter((l) => Number(l.total_points) > 0)
+    .reduce((sum, l) => sum + Number(l.total_points), 0)
+
+  const totalMinus = filteredLogs
+    .filter((l) => Number(l.total_points) < 0)
+    .reduce((sum, l) => sum + Number(l.total_points), 0)
+
+  const totalScore = totalPlus + totalMinus
+
+  let timeLabel = 'Tất cả thời gian'
+  if (timeFilter === 'TODAY') {
+    timeLabel = `Hôm nay (${formatVNDate(todayStr)})`
+  } else if (timeFilter === 'THIS_WEEK') {
+    timeLabel = `Tuần này (${formatVNDate(weekRange.start)} – ${formatVNDate(weekRange.end)})`
+  } else if (timeFilter === 'THIS_MONTH') {
+    timeLabel = `Tháng này (${formatVNDate(monthRange.start)} – ${formatVNDate(monthRange.end)})`
+  } else if (timeFilter === 'CUSTOM') {
+    if (customStartDate && customEndDate) {
+      timeLabel = `Từ ${formatVNDate(customStartDate)} đến ${formatVNDate(customEndDate)}`
+    } else if (customStartDate) {
+      timeLabel = `Từ ${formatVNDate(customStartDate)} trở đi`
+    } else if (customEndDate) {
+      timeLabel = `Đến ngày ${formatVNDate(customEndDate)}`
+    }
+  }
+
+  return (
+    <section className="dashboard-content">
+      <div className="panel" style={{ marginBottom: '20px' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '16px',
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0 }}>🎒 Bảng điểm rèn luyện của {student.full_name}</h2>
+            <p style={{ margin: '6px 0 0', fontSize: '14px', color: '#475569' }}>
+              Lớp <strong>{classInfo.name || '7/5'}</strong> ({classInfo.school_year || '2026-2027'}) ·{' '}
+              <strong>Tổ {student.group_number}</strong> · {student.group_role || 'Thành viên'}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                background: '#f1f5f9',
+                color: '#475569',
+                fontSize: '13px',
+                fontWeight: 600,
+              }}
+            >
+              👁️ Chế độ chỉ xem
+            </span>
+
+            <button
+              type="button"
+              className="nav-back-btn"
+              disabled={isRefreshing}
+              onClick={onRefresh}
+            >
+              {isRefreshing ? 'Đang cập nhật...' : '🔄 Tải lại điểm'}
+            </button>
+          </div>
+        </div>
+
+        {/* Bộ lọc thời gian */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '10px',
+            padding: '12px 14px',
+            marginBottom: '16px',
+          }}
+        >
+          <div className="filter-bar" style={{ margin: 0 }}>
+            <button
+              type="button"
+              className={timeFilter === 'ALL' ? 'filter-btn active' : 'filter-btn'}
+              onClick={() => handleSelectPreset('ALL')}
+            >
+              Tất cả
+            </button>
+            <button
+              type="button"
+              className={timeFilter === 'TODAY' ? 'filter-btn active' : 'filter-btn'}
+              onClick={() => handleSelectPreset('TODAY')}
+            >
+              Hôm nay
+            </button>
+            <button
+              type="button"
+              className={timeFilter === 'THIS_WEEK' ? 'filter-btn active' : 'filter-btn'}
+              onClick={() => handleSelectPreset('THIS_WEEK')}
+            >
+              Tuần này
+            </button>
+            <button
+              type="button"
+              className={timeFilter === 'THIS_MONTH' ? 'filter-btn active' : 'filter-btn'}
+              onClick={() => handleSelectPreset('THIS_MONTH')}
+            >
+              Tháng này
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '4px 10px',
+              borderRadius: '8px',
+              border: timeFilter === 'CUSTOM' ? '1px solid #0284c7' : '1px solid #cbd5e1',
+              background: timeFilter === 'CUSTOM' ? '#e0f2fe' : '#ffffff',
+            }}
+          >
+            <label style={{ fontSize: '14px', fontWeight: 600, color: '#334155' }}>Từ ngày:</label>
+            <input
+              type="date"
+              value={customStartDate}
+              onChange={(e) => {
+                setCustomStartDate(e.target.value)
+                setTimeFilter('CUSTOM')
+              }}
+              style={{
+                padding: '5px 8px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+              }}
+            />
+            <label style={{ fontSize: '14px', fontWeight: 600, color: '#334155' }}>Đến ngày:</label>
+            <input
+              type="date"
+              value={customEndDate}
+              onChange={(e) => {
+                setCustomEndDate(e.target.value)
+                setTimeFilter('CUSTOM')
+              }}
+              style={{
+                padding: '5px 8px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+              }}
+            />
+          </div>
+        </div>
+
+        <div
+          style={{
+            fontSize: '14px',
+            color: isInvalidCustomRange ? '#b91c1c' : '#475569',
+            marginBottom: '16px',
+            fontWeight: isInvalidCustomRange ? 600 : 400,
+          }}
+        >
+          {isInvalidCustomRange
+            ? '⚠️ Ngày bắt đầu đang lớn hơn ngày kết thúc. Hãy chọn lại khoảng ngày hợp lệ.'
+            : `📅 Phạm vi đang xem: ${timeLabel}`}
+        </div>
+
+        {/* 4 thẻ thống kê tổng quan */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+            gap: '14px',
+          }}
+        >
+          <div
+            style={{
+              background: totalScore >= 0 ? '#f0fdf4' : '#fef2f2',
+              border: totalScore >= 0 ? '1px solid #bbf7d0' : '1px solid #fecaca',
+              borderRadius: '12px',
+              padding: '16px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '13px', color: '#475569', marginBottom: '6px' }}>
+              Tổng điểm rèn luyện
+            </div>
+            <div
+              style={{
+                fontSize: '28px',
+                fontWeight: 800,
+                color: totalScore >= 0 ? '#15803d' : '#b91c1c',
+              }}
+            >
+              {totalScore > 0 ? `+${totalScore}` : totalScore}
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: '#f0fdf4',
+              border: '1px solid #dcfce7',
+              borderRadius: '12px',
+              padding: '16px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '13px', color: '#475569', marginBottom: '6px' }}>
+              Tổng điểm cộng
+            </div>
+            <div style={{ fontSize: '24px', fontWeight: 700, color: '#15803d' }}>
+              +{totalPlus}
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: '#fef2f2',
+              border: '1px solid #fee2e2',
+              borderRadius: '12px',
+              padding: '16px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '13px', color: '#475569', marginBottom: '6px' }}>
+              Tổng điểm trừ
+            </div>
+            <div style={{ fontSize: '24px', fontWeight: 700, color: '#b91c1c' }}>
+              {totalMinus}
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: '#f0f9ff',
+              border: '1px solid #bae6fd',
+              borderRadius: '12px',
+              padding: '16px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '13px', color: '#475569', marginBottom: '6px' }}>
+              Số lượt đã chấm
+            </div>
+            <div style={{ fontSize: '24px', fontWeight: 700, color: '#0369a1' }}>
+              {filteredLogs.length} lượt
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bảng chi tiết từng lượt điểm (chỉ xem) */}
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>
+          📝 Chi tiết các lượt chấm điểm của em ({filteredLogs.length} lượt)
+        </h3>
+
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Ngày</th>
+                <th>Tiêu chí rèn luyện</th>
+                <th>SL</th>
+                <th>Điểm/đv</th>
+                <th>Tổng điểm</th>
+                <th>Người chấm</th>
+                <th>Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan="8" className="empty-cell">
+                    Chưa có lượt chấm điểm nào trong khoảng thời gian này.
+                  </td>
+                </tr>
+              ) : (
+                filteredLogs.map((log, idx) => (
+                  <tr key={log.id}>
+                    <td>{idx + 1}</td>
+                    <td>{formatVNDate(log.score_date)}</td>
+                    <td><strong>{log.criterion_name}</strong></td>
+                    <td>{log.quantity}</td>
+                    <td>{log.points_per_unit > 0 ? `+${log.points_per_unit}` : log.points_per_unit}</td>
+                    <td>
+                      <span className={log.total_points >= 0 ? 'point-plus' : 'point-minus'}>
+                        {log.total_points > 0 ? `+${log.total_points}` : log.total_points}
+                      </span>
+                    </td>
+                    <td>{log.grader_name || 'Ban cán sự'}</td>
+                    <td>{log.note || '—'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  )
+}
