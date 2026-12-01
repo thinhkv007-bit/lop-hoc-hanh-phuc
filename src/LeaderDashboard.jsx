@@ -282,7 +282,7 @@ export default function LeaderDashboard({ currentUser }) {
                 <input
                   type="number"
                   min={1}
-                  max={20}
+                  max={150}
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
                   title="Số lần"

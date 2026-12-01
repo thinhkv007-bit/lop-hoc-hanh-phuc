@@ -3224,7 +3224,7 @@ export default function TeacherDashboard({
                   <input
                     type="number"
                     min={1}
-                    max={20}
+                    max={150}
                     value={editLogQuantity}
                     onChange={(e) => setEditLogQuantity(e.target.value)}
                     title="Số lần"
