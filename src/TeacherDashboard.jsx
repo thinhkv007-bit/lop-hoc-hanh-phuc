@@ -1107,24 +1107,17 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
  const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
-    const selectedAlertDate =
-      typeof alertDate !== 'undefined' && alertDate
-        ? String(alertDate).slice(0, 10)
-        : typeof selectedDate !== 'undefined' && selectedDate
-        ? String(selectedDate).slice(0, 10)
-        : todayStr
+    const activeCheckDate = String(checkUpdatedDate || todayStr).slice(0, 10)
     const groupScoreCount = scoreLogs.filter((l) => {
       const rawDate = l.score_date || l.date || l.created_at || ''
-      const logDate = String(rawDate).slice(0, 10)
-      if (logDate !== selectedAlertDate) return false
+      if (String(rawDate).slice(0, 10) !== activeCheckDate) return false
       const st = getStudentInfo(l.student_id)
       const grp = st ? st.group_number : l.group_number
       return Number(grp) === num
     }).length
     const groupAttRows = attendanceLogs.filter((a) => {
       const rawDate = a.attendance_date || a.date || a.created_at || ''
-      const attDate = String(rawDate).slice(0, 10)
-      if (attDate !== selectedAlertDate) return false
+      if (String(rawDate).slice(0, 10) !== activeCheckDate) return false
       const st = getStudentInfo(a.student_id)
       const grp = st ? st.group_number : a.group_number
       return Number(grp) === num
@@ -1132,7 +1125,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     const hasConfirmedSession = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5'].some(
       (sess) =>
         window.localStorage.getItem(
-          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${selectedAlertDate}_${sess}`
+          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${activeCheckDate}_${sess}`
         ) === '1'
     )
     const hasAttendanceUpdated = groupAttRows.length > 0 || hasConfirmedSession
@@ -1147,7 +1140,6 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       isComplete: hasAttendanceUpdated && hasScoreUpdated,
     }
   })
-
   const incompleteGroups = groupUpdateStatuses.filter((g) => !g.isComplete)
 
   async function handleCopyMissingGroupReminder() {
