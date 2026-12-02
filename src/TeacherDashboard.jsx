@@ -1103,24 +1103,18 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const weekRange = getCurrentWeekRange()
   const monthRange = getCurrentMonthRange()
 
-  const absentOnlyLogs = (() => {
-    const grouped = {}
-    for (const row of attendanceLogs) {
-      if (row.status !== 'P' && row.status !== 'K') continue
-      const key = `${row.student_id}_${row.attendance_date}_${row.session_label || 'Buổi sáng'}`
-      if (!grouped[key]) grouped[key] = []
-      grouped[key].push(row)
-    }
-    const result = []
-    for (const rows of Object.values(grouped)) {
-      if (rows.length >= 2) continue
-      result.push(rows[0])
-    }
-    return result
-  })() = attendanceLogs.filter(
-  (a) => (a.status === 'P' || a.status === 'K') && a.note !== 'AUTO_FULL_CHECK'
-)
-
+  const absentOnlyLogs = attendanceLogs.reduce((acc, row) => {
+    if (row.status !== 'P' && row.status !== 'K') return acc
+    const key = `${row.student_id}_${row.attendance_date}_${row.session_label || 'Buổi sáng'}`
+    const sameKeyCount = attendanceLogs.filter(
+      (item) =>
+        (item.status === 'P' || item.status === 'K') &&
+        `${item.student_id}_${item.attendance_date}_${item.session_label || 'Buổi sáng'}` === key
+    ).length
+    if (sameKeyCount >= 2) return acc
+    acc.push(row)
+    return acc
+  }, [])
   const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
