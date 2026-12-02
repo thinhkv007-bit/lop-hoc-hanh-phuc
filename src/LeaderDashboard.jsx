@@ -10,6 +10,10 @@ function getLocalDateYMD(offsetDays = 0) {
   return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 10)
 }
 
+function getGroupAttendanceDoneKey(classId, groupNum, dateStr, sessionStr) {
+  return `lhhp_att_done_${classId || 'cls'}_${groupNum}_${dateStr}_${sessionStr}`
+}
+
 function getFullAttendanceStorageKey(userId, dateStr, sessionStr) {
   return `lhhp_full_att_${userId}_${dateStr}_${sessionStr}`
 }
@@ -179,6 +183,9 @@ export default function LeaderDashboard({ currentUser }) {
         setMessage(
           `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}).`
         )
+        const doneKey = getGroupAttendanceDoneKey(assignedClassId, assignedGroup, attendanceDate, sessionLabel)
+      window.localStorage.setItem(doneKey, '1')
+      window.dispatchEvent(new Event('storage'))
         return
       }
 
@@ -189,7 +196,11 @@ export default function LeaderDashboard({ currentUser }) {
       setMessage(
         `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
       )
-    } catch (err) {
+  
+    const doneKey = getGroupAttendanceDoneKey(assignedClassId, assignedGroup, attendanceDate, sessionLabel)
+      window.localStorage.setItem(doneKey, '1')
+      window.dispatchEvent(new Event('storage'))
+      }catch (err) {
       setMessage('Không lưu được điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsSavingAttendance(false)
