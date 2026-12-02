@@ -1108,12 +1108,12 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
     const groupScoreCount = scoreLogs.filter((l) => {
-      if (l.score_date !== checkUpdatedDate) return false
+      if (l.score_date !== todayStr) return false
       const st = getStudentInfo(l.student_id)
       return st && Number(st.group_number) === num
     }).length
     const groupAttRows = attendanceLogs.filter((a) => {
-      if (a.attendance_date !== checkUpdatedDate) return false
+      if (a.attendance_date !== todayStr) return false
       const st = getStudentInfo(a.student_id)
       const grp = st ? st.group_number : a.group_number
       return Number(grp) === num
@@ -1121,7 +1121,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     const hasConfirmedSession = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5'].some(
       (sess) =>
         window.localStorage.getItem(
-          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${checkUpdatedDate}_${sess}`
+          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${todayStr}_${sess}`
         ) === '1'
     )
     const hasAttendanceUpdated = groupAttRows.length > 0 || hasConfirmedSession
