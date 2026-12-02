@@ -22,20 +22,18 @@ export default function LeaderDashboard({ currentUser }) {
   const [loadingLogs, setLoadingLogs] = useState(false)
   const [message, setMessage] = useState('')
 
-  // Form chấm điểm
   const [selectedStudentId, setSelectedStudentId] = useState('')
   const [selectedCriterionId, setSelectedCriterionId] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [scoreDate, setScoreDate] = useState(() => getLocalDateYMD(0))
   const [isSaving, setIsSaving] = useState(false)
 
-  // Trạng thái đang sửa lượt chấm
   const [editingLogId, setEditingLogId] = useState(null)
 
-  // Điểm danh vắng mặt: map { [studentId]: 'P' | 'K' } (không có = có mặt)
   const [attendanceDate, setAttendanceDate] = useState(() => getLocalDateYMD(0))
   const [sessionLabel, setSessionLabel] = useState('Buổi sáng')
   const [absentMap, setAbsentMap] = useState({})
+  const [hasConfirmedFull, setHasConfirmedFull] = useState(false)
   const [loadingAttendance, setLoadingAttendance] = useState(false)
   const [isSavingAttendance, setIsSavingAttendance] = useState(false)
 
@@ -43,19 +41,18 @@ export default function LeaderDashboard({ currentUser }) {
     loadLeaderData()
   }, [currentUser.id])
 
-  // Tự động tải lại danh sách điểm mỗi khi đổi ngày chọn (trừ lúc đang mở form sửa)
   useEffect(() => {
     if (assignedGroup && scoreDate && !editingLogId) {
       fetchLogsByDate(scoreDate)
     }
   }, [scoreDate, assignedGroup])
 
-  // Tự động tải dữ liệu điểm danh vắng mặt theo ngày và buổi học
   useEffect(() => {
     if (assignedGroup && attendanceDate && sessionLabel && students.length > 0) {
       fetchAttendanceForSession(attendanceDate, sessionLabel, students)
     } else if (assignedGroup && students.length === 0) {
       setAbsentMap({})
+      setHasConfirmedFull(false)
     }
   }, [attendanceDate, sessionLabel, assignedGroup, students])
 
@@ -71,6 +68,7 @@ export default function LeaderDashboard({ currentUser }) {
       const studentIds = studentList.map((s) => s.id)
       if (studentIds.length === 0) {
         setAbsentMap({})
+        setHasConfirmedFull(false)
         return
       }
 
@@ -85,12 +83,16 @@ export default function LeaderDashboard({ currentUser }) {
       if (error) throw error
 
       const nextMap = {}
+      let foundFullMarker = false
       ;(data || []).forEach((row) => {
         if (row.status === 'P' || row.status === 'K') {
           nextMap[String(row.student_id)] = row.status
+        } else if (row.status === 'FULL') {
+          foundFullMarker = true
         }
       })
       setAbsentMap(nextMap)
+      setHasConfirmedFull(foundFullMarker)
     } catch (err) {
       setMessage('Lỗi tải điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -106,6 +108,7 @@ export default function LeaderDashboard({ currentUser }) {
       return
     }
     const key = String(studentId)
+    setHasConfirmedFull(false)
     setAbsentMap((prev) => {
       const next = { ...prev }
       if (next[key] === statusCode) {
@@ -117,7 +120,7 @@ export default function LeaderDashboard({ currentUser }) {
     })
   }
 
-  async function persistAttendanceMap(targetAbsentMap) {
+  async function persistAttendanceMap(targetAbsentMap, markFullWhenEmpty = true) {
     if (!assignedGroup || students.length === 0) return
     if (isDateLocked(attendanceDate)) {
       setMessage(
@@ -155,6 +158,29 @@ export default function LeaderDashboard({ currentUser }) {
           updated_at: new Date().toISOString(),
         }))
 
+      if (rowsToInsert.length === 0 && markFullWhenEmpty && students[0]) {
+        const { error: fullErr } = await supabase
+          .from('student_attendance_logs')
+          .insert([
+            {
+              class_id: assignedClassId,
+              group_number: assignedGroup,
+              student_id: students[0].id,
+              attendance_date: attendanceDate,
+              session_label: sessionLabel,
+              status: 'FULL',
+              recorded_by: currentUser.id,
+              updated_at: new Date().toISOString(),
+            },
+          ])
+        if (fullErr) throw fullErr
+        setHasConfirmedFull(true)
+        setMessage(
+          `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}) và báo cáo lên Giáo viên.`
+        )
+        return
+      }
+
       if (rowsToInsert.length > 0) {
         const { error: insErr } = await supabase
           .from('student_attendance_logs')
@@ -163,17 +189,12 @@ export default function LeaderDashboard({ currentUser }) {
         if (insErr) throw insErr
       }
 
+      setHasConfirmedFull(false)
       const pCount = rowsToInsert.filter((r) => r.status === 'P').length
       const kCount = rowsToInsert.filter((r) => r.status === 'K').length
-      if (rowsToInsert.length === 0) {
-        setMessage(
-          `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}).`
-        )
-      } else {
-        setMessage(
-          `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
-        )
-      }
+      setMessage(
+        `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
+      )
     } catch (err) {
       setMessage('Không lưu được điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -182,12 +203,12 @@ export default function LeaderDashboard({ currentUser }) {
   }
 
   async function handleSaveAttendance() {
-    await persistAttendanceMap(absentMap)
+    await persistAttendanceMap(absentMap, true)
   }
 
   async function handleMarkAllPresent() {
     setAbsentMap({})
-    await persistAttendanceMap({})
+    await persistAttendanceMap({}, true)
   }
 
   async function fetchLogsByDate(targetDate, showNotify = false) {
@@ -474,7 +495,6 @@ export default function LeaderDashboard({ currentUser }) {
 
       {assignedGroup && (
         <>
-          {/* Khung nhập / sửa điểm */}
           <div className="panel" style={{ marginBottom: '24px' }}>
             <div
               style={{
@@ -587,7 +607,6 @@ export default function LeaderDashboard({ currentUser }) {
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
                   }}
-                  title="Tải danh sách điểm đã chấm trong ngày đang chọn"
                 >
                   {loadingLogs ? 'Đang tải...' : '🔄 Tải dữ liệu ngày'}
                 </button>
@@ -596,7 +615,6 @@ export default function LeaderDashboard({ currentUser }) {
                   type="submit"
                   className="primary-btn"
                   disabled={isSaving || scoreDateLocked}
-                  title={scoreDateLocked ? 'Ngày này đã bị khóa sổ' : ''}
                 >
                   {scoreDateLocked
                     ? '🔒 Đã khóa sổ'
@@ -626,7 +644,6 @@ export default function LeaderDashboard({ currentUser }) {
             )}
           </div>
 
-          {/* Điểm danh vắng mặt theo buổi học (chỉ ghi nhận P hoặc K) */}
           <div className="panel" style={{ marginBottom: '24px' }}>
             <div
               style={{
@@ -643,7 +660,7 @@ export default function LeaderDashboard({ currentUser }) {
                   📋 Điểm danh vắng mặt – Tổ {assignedGroup}
                 </h3>
                 <p className="subtitle" style={{ margin: '4px 0 0 0' }}>
-                  Chỉ chọn khi học sinh vắng: <strong>P</strong> = Vắng có phép, <strong>K</strong> = Vắng không phép (không chọn = Có mặt).
+                  Chỉ chọn khi học sinh vắng: <strong>P</strong> = Vắng có phép, <strong>K</strong> = Vắng không phép (nếu cả tổ đi học đủ, bấm <strong>✓ Đủ mặt buổi này</strong> để báo cáo GVCN).
                 </p>
               </div>
 
@@ -710,7 +727,6 @@ export default function LeaderDashboard({ currentUser }) {
                     whiteSpace: 'nowrap',
                     opacity: attDateLocked ? 0.6 : 1,
                   }}
-                  title="Xác nhận toàn tổ có mặt đầy đủ trong buổi này và lưu"
                 >
                   ✓ Đủ mặt buổi này
                 </button>
@@ -729,6 +745,21 @@ export default function LeaderDashboard({ currentUser }) {
               Vắng buổi này: <strong>{absentPCount + absentKCount}</strong> em (
               <strong style={{ color: '#0369a1' }}>P: {absentPCount}</strong> ·{' '}
               <strong style={{ color: '#b91c1c' }}>K: {absentKCount}</strong>)
+              {hasConfirmedFull && absentPCount === 0 && absentKCount === 0 && (
+                <span
+                  style={{
+                    marginLeft: '10px',
+                    padding: '3px 10px',
+                    borderRadius: '999px',
+                    background: '#dcfce7',
+                    color: '#15803d',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                  }}
+                >
+                  ✓ Đã xác nhận đủ mặt lên GVCN
+                </span>
+              )}
             </div>
 
             {students.length === 0 ? (
@@ -759,7 +790,6 @@ export default function LeaderDashboard({ currentUser }) {
                                 type="button"
                                 disabled={attDateLocked}
                                 onClick={() => toggleAbsentStatus(st.id, 'P')}
-                                title="Vắng có phép (P)"
                                 style={{
                                   padding: '5px 14px',
                                   borderRadius: '6px',
@@ -777,7 +807,6 @@ export default function LeaderDashboard({ currentUser }) {
                                 type="button"
                                 disabled={attDateLocked}
                                 onClick={() => toggleAbsentStatus(st.id, 'K')}
-                                title="Vắng không phép (K)"
                                 style={{
                                   padding: '5px 14px',
                                   borderRadius: '6px',
@@ -811,7 +840,6 @@ export default function LeaderDashboard({ currentUser }) {
             )}
           </div>
 
-          {/* Lịch sử đã chấm theo ngày đang chọn */}
           <div className="panel">
             <h3>
               📊 Kết quả chấm điểm ngày {formatDisplayDate(scoreDate)} ({logs.length})
