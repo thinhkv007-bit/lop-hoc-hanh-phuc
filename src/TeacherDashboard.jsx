@@ -1103,7 +1103,9 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const weekRange = getCurrentWeekRange()
   const monthRange = getCurrentMonthRange()
 
-  const absentOnlyLogs = attendanceLogs.filter((a) => a.status === 'P' || a.status === 'K')
+  const absentOnlyLogs = attendanceLogs.filter(
+  (a) => (a.status === 'P' || a.status === 'K') && a.note !== 'AUTO_FULL_CHECK'
+)
 
   const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)

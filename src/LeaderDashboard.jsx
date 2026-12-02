@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 const SESSION_OPTIONS = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5']
+const FULL_ATTENDANCE_NOTE = 'AUTO_FULL_CHECK'
 
 function getLocalDateYMD(offsetDays = 0) {
   const now = new Date()
@@ -74,7 +75,7 @@ export default function LeaderDashboard({ currentUser }) {
 
       const { data, error } = await supabase
         .from('student_attendance_logs')
-        .select('student_id, status')
+        .select('student_id, status, note')
         .eq('recorded_by', currentUser.id)
         .eq('attendance_date', targetDate)
         .eq('session_label', targetSession)
@@ -85,10 +86,10 @@ export default function LeaderDashboard({ currentUser }) {
       const nextMap = {}
       let foundFullMarker = false
       ;(data || []).forEach((row) => {
-        if (row.status === 'P' || row.status === 'K') {
-          nextMap[String(row.student_id)] = row.status
-        } else if (row.status === 'FULL') {
+        if (row.note === FULL_ATTENDANCE_NOTE) {
           foundFullMarker = true
+        } else if (row.status === 'P' || row.status === 'K') {
+          nextMap[String(row.student_id)] = row.status
         }
       })
       setAbsentMap(nextMap)
@@ -154,6 +155,7 @@ export default function LeaderDashboard({ currentUser }) {
           attendance_date: attendanceDate,
           session_label: sessionLabel,
           status: targetAbsentMap[String(st.id)],
+          note: null,
           recorded_by: currentUser.id,
           updated_at: new Date().toISOString(),
         }))
@@ -168,7 +170,8 @@ export default function LeaderDashboard({ currentUser }) {
               student_id: students[0].id,
               attendance_date: attendanceDate,
               session_label: sessionLabel,
-              status: 'FULL',
+              status: 'P',
+              note: FULL_ATTENDANCE_NOTE,
               recorded_by: currentUser.id,
               updated_at: new Date().toISOString(),
             },
