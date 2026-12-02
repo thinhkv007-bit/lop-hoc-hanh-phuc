@@ -10,17 +10,6 @@ function getLocalDateYMD(offsetDays = 0) {
   return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 10)
 }
 
-export function isFullAttendanceMarker(rows) {
-  if (!Array.isArray(rows) || rows.length < 2) return false
-  const countByStudent = {}
-  for (const r of rows) {
-    const k = String(r.student_id)
-    countByStudent[k] = (countByStudent[k] || 0) + 1
-    if (countByStudent[k] >= 2) return true
-  }
-  return false
-}
-
 export default function LeaderDashboard({ currentUser }) {
   const [assignedGroup, setAssignedGroup] = useState(null)
   const [assignedClassId, setAssignedClassId] = useState(null)
@@ -93,18 +82,14 @@ export default function LeaderDashboard({ currentUser }) {
 
       if (error) throw error
 
-      const rows = data || []
-      const isFull = isFullAttendanceMarker(rows)
       const nextMap = {}
-      if (!isFull) {
-        rows.forEach((row) => {
-          if (row.status === 'P' || row.status === 'K') {
-            nextMap[String(row.student_id)] = row.status
-          }
-        })
-      }
+      ;(data || []).forEach((row) => {
+        if (row.status === 'P' || row.status === 'K') {
+          nextMap[String(row.student_id)] = row.status
+        }
+      })
       setAbsentMap(nextMap)
-      setHasConfirmedFull(isFull)
+      setHasConfirmedFull(Object.keys(nextMap).length === 0 && (data || []).length > 0)
     } catch (err) {
       setMessage('Lỗi tải điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -132,7 +117,7 @@ export default function LeaderDashboard({ currentUser }) {
     })
   }
 
-  async function persistAttendanceMap(targetAbsentMap, markFullWhenEmpty = true) {
+  async function persistAttendanceMap(targetAbsentMap, markFullWhenEmpty = false) {
     if (!assignedGroup || students.length === 0) return
     if (isDateLocked(attendanceDate)) {
       setMessage(
@@ -171,32 +156,20 @@ export default function LeaderDashboard({ currentUser }) {
         }))
 
       if (rowsToInsert.length === 0 && markFullWhenEmpty && students[0]) {
-        const nowIso = new Date().toISOString()
-        const fullMarkerRows = [
-          {
-            class_id: assignedClassId,
-            group_number: assignedGroup,
-            student_id: students[0].id,
-            attendance_date: attendanceDate,
-            session_label: sessionLabel,
-            status: 'P',
-            recorded_by: currentUser.id,
-            updated_at: nowIso,
-          },
-          {
-            class_id: assignedClassId,
-            group_number: assignedGroup,
-            student_id: students[0].id,
-            attendance_date: attendanceDate,
-            session_label: sessionLabel,
-            status: 'P',
-            recorded_by: currentUser.id,
-            updated_at: nowIso,
-          },
-        ]
         const { error: fullErr } = await supabase
           .from('student_attendance_logs')
-          .insert(fullMarkerRows)
+          .insert([
+            {
+              class_id: assignedClassId,
+              group_number: assignedGroup,
+              student_id: students[0].id,
+              attendance_date: attendanceDate,
+              session_label: sessionLabel,
+              status: 'P',
+              recorded_by: currentUser.id,
+              updated_at: new Date().toISOString(),
+            },
+          ])
         if (fullErr) throw fullErr
         setHasConfirmedFull(true)
         setMessage(
@@ -227,7 +200,7 @@ export default function LeaderDashboard({ currentUser }) {
   }
 
   async function handleSaveAttendance() {
-    await persistAttendanceMap(absentMap, true)
+    await persistAttendanceMap(absentMap, false)
   }
 
   async function handleMarkAllPresent() {
