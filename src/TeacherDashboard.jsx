@@ -1107,12 +1107,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
  const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
-    let activeDate = todayStr
+   let activeDate = todayStr
     try {
       if (typeof checkUpdatedDate !== 'undefined' && checkUpdatedDate) {
         activeDate = String(checkUpdatedDate)
       }
     } catch {}
+    if (activeDate === todayStr && typeof window !== 'undefined' && window.__lhhpAlertDate) {
+      activeDate = String(window.__lhhpAlertDate)
+    }
 
     const normalizeDateKey = (val) => {
       if (!val) return ''
