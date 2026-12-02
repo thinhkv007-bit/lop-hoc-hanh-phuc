@@ -1125,12 +1125,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
     const targetKey = normalizeDateKey(activeDate) || todayStr
 
-    const groupScoreCount = scoreLogs.filter((l) => {
-      const rawDate = l.score_date || l.date || l.created_at || ''
-      if (normalizeDateKey(rawDate) !== targetKey) return false
-      const st = getStudentInfo(l.student_id)
-      const grp = st ? st.group_number : l.group_number
-      return Number(grp) === num
+    const groupScoreCount = (Array.isArray(scoreLogs) ? scoreLogs : []).filter((l) => {
+      if (!l) return false
+      const rawDate =
+        l.score_date || l.scored_date || l.date || l.log_date || l.updated_at || l.created_at || ''
+      const logKey = normalizeDateKey(rawDate)
+      if (logKey && logKey !== targetKey) return false
+      const st = typeof getStudentInfo === 'function' ? getStudentInfo(l.student_id) : null
+      const grp = st?.group_number ?? st?.group ?? l.group_number ?? l.group ?? l.assigned_group
+      return grp == null ? true : Number(grp) === num
     }).length
 
     const groupAttRows = attendanceLogs.filter((a) => {
