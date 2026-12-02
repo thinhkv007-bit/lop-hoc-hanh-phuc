@@ -1107,27 +1107,47 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
  const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
     const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
-    const targetDate = todayStr
+    let activeDate = todayStr
+    try {
+      if (typeof checkUpdatedDate !== 'undefined' && checkUpdatedDate) {
+        activeDate = String(checkUpdatedDate)
+      }
+    } catch {}
+
+    const normalizeDateKey = (val) => {
+      if (!val) return ''
+      const s = String(val).trim()
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+      const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
+      if (m) return `${m[3]}-${m[2]}-${m[1]}`
+      return s.slice(0, 10)
+    }
+
+    const targetKey = normalizeDateKey(activeDate) || todayStr
+
     const groupScoreCount = scoreLogs.filter((l) => {
-      const rawDate = String(l.score_date || l.date || l.created_at || '').slice(0, 10)
-      if (rawDate !== targetDate) return false
+      const rawDate = l.score_date || l.date || l.created_at || ''
+      if (normalizeDateKey(rawDate) !== targetKey) return false
       const st = getStudentInfo(l.student_id)
       const grp = st ? st.group_number : l.group_number
       return Number(grp) === num
     }).length
+
     const groupAttRows = attendanceLogs.filter((a) => {
-      const rawDate = String(a.attendance_date || a.date || a.created_at || '').slice(0, 10)
-      if (rawDate !== targetDate) return false
+      const rawDate = a.attendance_date || a.date || a.created_at || ''
+      if (normalizeDateKey(rawDate) !== targetKey) return false
       const st = getStudentInfo(a.student_id)
       const grp = st ? st.group_number : a.group_number
       return Number(grp) === num
     })
+
     const hasConfirmedSession = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5'].some(
       (sess) =>
         window.localStorage.getItem(
-          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${targetDate}_${sess}`
+          `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${targetKey}_${sess}`
         ) === '1'
     )
+
     const hasAttendanceUpdated = groupAttRows.length > 0 || hasConfirmedSession
     const hasScoreUpdated = groupScoreCount > 0
     return {
