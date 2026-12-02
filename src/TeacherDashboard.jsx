@@ -111,6 +111,11 @@ export default function TeacherDashboard({
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
+  // Khóa sổ dữ liệu đến ngày (ngăn Ban cán sự sửa/xóa các ngày đã chốt)
+  const [lockDateInput, setLockDateInput] = useState('')
+  const [isSavingLockDate, setIsSavingLockDate] = useState(false)
+  const [isCloningCriteria, setIsCloningCriteria] = useState(false)
+
   // Bộ lọc xem & thống kê điểm danh vắng (P/K) theo ngày hoặc khoảng thời gian
   const [attViewMode, setAttViewMode] = useState('DAY') // 'DAY' | 'SUMMARY'
   const [attSummaryRange, setAttSummaryRange] = useState('THIS_WEEK') // 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM' | 'ALL'
@@ -246,6 +251,7 @@ export default function TeacherDashboard({
       const classData = classesArr.find((c) => c.is_active) || classesArr[0] || null
       setActiveClass(classData)
       setMemberPasswordInput(classData?.member_password || '123456')
+      setLockDateInput(classData?.locked_until_date || '')
       if (onActiveClassChange) {
         onActiveClassChange(classData)
       }
@@ -348,6 +354,80 @@ export default function TeacherDashboard({
       setMessage('Không tải được dữ liệu: ' + (err.message || 'Lỗi không xác định'))
     } finally {
       setLoading(false)
+    }
+  }
+
+  // Lưu hoặc gỡ ngày khóa sổ của lớp hiện tại
+  async function handleSaveLockDate(nextLockValue = lockDateInput) {
+    if (!activeClass) return
+    setIsSavingLockDate(true)
+    setMessage('')
+
+    const cleanDate = nextLockValue ? nextLockValue.trim() : null
+    try {
+      const { data, error } = await supabase
+        .from('classes')
+        .update({ locked_until_date: cleanDate })
+        .eq('id', activeClass.id)
+        .select()
+        .single()
+
+      if (error) throw error
+
+      setActiveClass(data)
+      setLockDateInput(data.locked_until_date || '')
+      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+      setMessage(
+        cleanDate
+          ? `Đã khóa sổ dữ liệu Lớp ${data.name} đến ngày ${formatVNDate(cleanDate)}. Ban cán sự sẽ không sửa/xóa được các ngày này.`
+          : `Đã mở khóa sổ dữ liệu cho Lớp ${data.name}.`
+      )
+    } catch (err) {
+      setMessage('Không thể cập nhật ngày khóa sổ: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingLockDate(false)
+    }
+  }
+
+  // Nhân bản nhanh toàn bộ tiêu chí đang có để dùng lại cho lớp/năm học mới
+  async function handleDuplicateAllCriteria() {
+    if (!teacherId || criteria.length === 0) return
+    const ok = window.confirm(
+      `Tạo thêm 1 bản sao cho ${criteria.length} tiêu chí hiện tại để tiện chỉnh sửa cho năm học / lớp mới?`
+    )
+    if (!ok) return
+
+    setIsCloningCriteria(true)
+    setMessage('')
+
+    try {
+      const rows = criteria.map((c) => {
+        const copyRow = {
+          teacher_id: teacherId,
+          criterion_name: c.criterion_name,
+          criterion_type: c.criterion_type || (c.points >= 0 ? 'PLUS' : 'MINUS'),
+          points: c.points,
+          unit: c.unit || 'lần',
+          is_active: true,
+        }
+        if ('category' in c && c.category != null) {
+          copyRow.category = c.category
+        }
+        return copyRow
+      })
+
+      const { data, error } = await supabase
+        .from('scoring_criteria')
+        .insert(rows)
+        .select()
+
+      if (error) throw error
+      setCriteria((prev) => [...prev, ...(data || [])])
+      setMessage(`Đã sao chép thêm ${data?.length || 0} tiêu chí thành công!`)
+    } catch (err) {
+      setMessage('Không thể sao chép tiêu chí: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsCloningCriteria(false)
     }
   }
 
@@ -1551,6 +1631,7 @@ export default function TeacherDashboard({
   const currentClassName = activeClass?.name || ''
   const currentSchoolYear = activeClass?.school_year || '2026-2027'
   const currentClassCode = activeClass?.class_code || ''
+  const currentLockedDate = activeClass?.locked_until_date || ''
   const previewNewClassName = `${newClassGrade}/${String(newClassNumber).replace(/[^\d]/g, '') || '?'}`
 
   const todayStr = toLocalYMD()
@@ -2087,6 +2168,12 @@ export default function TeacherDashboard({
                     Năm học {currentSchoolYear} · {groupCount} tổ · Mã lớp:{' '}
                     <strong style={{ color: '#0369a1' }}>{currentClassCode}</strong> · MK xem điểm HS:{' '}
                     <strong>{activeClass.member_password || '123456'}</strong>
+                    {currentLockedDate ? (
+                      <>
+                        {' '}
+                        · 🔒 Khóa sổ đến: <strong>{formatVNDate(currentLockedDate)}</strong>
+                      </>
+                    ) : null}
                   </>
                 ) : (
                   'Hãy tạo lớp học đầu tiên của Thầy/Cô để bắt đầu quản lý.'
@@ -2151,6 +2238,76 @@ export default function TeacherDashboard({
               </button>
             </div>
           </div>
+
+          {/* KHÓA SỔ DỮ LIỆU ĐẾN NGÀY */}
+          {activeClass && (
+            <div
+              className="panel"
+              style={{
+                marginBottom: '18px',
+                padding: '12px 16px',
+                borderLeft: '4px solid #f59e0b',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '14px', color: '#334155' }}>
+                <strong>🔒 Khóa sổ dữ liệu lớp {currentClassName}:</strong>{' '}
+                {currentLockedDate ? (
+                  <>
+                    Đang khóa từ ngày <strong>{formatVNDate(currentLockedDate)}</strong> trở về trước (Ban cán sự không sửa/xóa được).
+                  </>
+                ) : (
+                  <span>Chưa khóa ngày nào (Ban cán sự có thể sửa/xóa các ngày đã chấm).</span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                <input
+                  type="date"
+                  value={lockDateInput}
+                  onChange={(e) => setLockDateInput(e.target.value)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                  }}
+                />
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={isSavingLockDate || !lockDateInput}
+                  onClick={() => handleSaveLockDate(lockDateInput)}
+                  style={{ padding: '7px 12px', fontSize: '13px', background: '#d97706' }}
+                >
+                  {isSavingLockDate ? 'Đang lưu...' : '🔒 Chốt khóa sổ'}
+                </button>
+                {currentLockedDate && (
+                  <button
+                    type="button"
+                    disabled={isSavingLockDate}
+                    onClick={() => handleSaveLockDate('')}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#334155',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🔓 Mở khóa sổ
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {showTeacherPasswordBox && (
             <div
@@ -3441,7 +3598,20 @@ export default function TeacherDashboard({
       {/* QUẢN LÝ TIÊU CHÍ RÈN LUYỆN */}
       {activeTab === 'criteria' && (
         <div className="panel">
-          <h2>Tiêu chí rèn luyện riêng của Thầy/Cô ({criteria.length} tiêu chí)</h2>
+          <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+            <h2 style={{ margin: 0 }}>Tiêu chí rèn luyện riêng của Thầy/Cô ({criteria.length} tiêu chí)</h2>
+            {criteria.length > 0 && (
+              <button
+                type="button"
+                className="nav-back-btn"
+                disabled={isCloningCriteria}
+                onClick={handleDuplicateAllCriteria}
+                title="Nhân bản nhanh bộ tiêu chí để dùng cho năm học hoặc lớp mới"
+              >
+                {isCloningCriteria ? 'Đang sao chép...' : '📋 Nhân bản bộ tiêu chí'}
+              </button>
+            )}
+          </div>
 
           <form onSubmit={handleAddCriteria} className="inline-form">
             <input

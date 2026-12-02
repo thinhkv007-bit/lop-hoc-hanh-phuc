@@ -14,6 +14,7 @@ export default function LeaderDashboard({ currentUser }) {
   const [assignedGroup, setAssignedGroup] = useState(null)
   const [assignedClassId, setAssignedClassId] = useState(null)
   const [className, setClassName] = useState('7/5')
+  const [lockedUntilDate, setLockedUntilDate] = useState('')
   const [students, setStudents] = useState([])
   const [criteria, setCriteria] = useState([])
   const [logs, setLogs] = useState([])
@@ -58,6 +59,11 @@ export default function LeaderDashboard({ currentUser }) {
     }
   }, [attendanceDate, sessionLabel, assignedGroup, students])
 
+  function isDateLocked(targetDate) {
+    if (!lockedUntilDate || !targetDate) return false
+    return targetDate <= lockedUntilDate
+  }
+
   async function fetchAttendanceForSession(targetDate, targetSession, studentList = students) {
     if (!targetDate || !targetSession) return
     setLoadingAttendance(true)
@@ -93,6 +99,12 @@ export default function LeaderDashboard({ currentUser }) {
   }
 
   function toggleAbsentStatus(studentId, statusCode) {
+    if (isDateLocked(attendanceDate)) {
+      setMessage(
+        `Ngày ${formatDisplayDate(attendanceDate)} đã được Giáo viên khóa sổ (khóa đến ${formatDisplayDate(lockedUntilDate)}).`
+      )
+      return
+    }
     const key = String(studentId)
     setAbsentMap((prev) => {
       const next = { ...prev }
@@ -107,6 +119,13 @@ export default function LeaderDashboard({ currentUser }) {
 
   async function persistAttendanceMap(targetAbsentMap) {
     if (!assignedGroup || students.length === 0) return
+    if (isDateLocked(attendanceDate)) {
+      setMessage(
+        `Không thể lưu điểm danh ngày ${formatDisplayDate(attendanceDate)} vì đã khóa sổ đến ${formatDisplayDate(lockedUntilDate)}.`
+      )
+      return
+    }
+
     setIsSavingAttendance(true)
     setMessage('')
 
@@ -224,10 +243,11 @@ export default function LeaderDashboard({ currentUser }) {
 
       const { data: cls } = await supabase
         .from('classes')
-        .select('name')
+        .select('name, locked_until_date')
         .eq('id', assignment.class_id)
         .single()
       if (cls?.name) setClassName(cls.name)
+      setLockedUntilDate(cls?.locked_until_date || '')
 
       const { data: studentData, error: stErr } = await supabase
         .from('students')
@@ -275,6 +295,12 @@ export default function LeaderDashboard({ currentUser }) {
   }
 
   function handleStartEdit(log) {
+    if (isDateLocked(log.score_date)) {
+      setMessage(
+        `Không thể sửa lượt chấm ngày ${formatDisplayDate(log.score_date)} vì Giáo viên đã khóa sổ đến ${formatDisplayDate(lockedUntilDate)}.`
+      )
+      return
+    }
     setEditingLogId(log.id)
     setSelectedStudentId(String(log.student_id))
     setSelectedCriterionId(String(log.criterion_id))
@@ -292,6 +318,12 @@ export default function LeaderDashboard({ currentUser }) {
   }
 
   async function handleDeleteLog(log) {
+    if (isDateLocked(log.score_date)) {
+      setMessage(
+        `Không thể xóa lượt chấm ngày ${formatDisplayDate(log.score_date)} vì Giáo viên đã khóa sổ đến ${formatDisplayDate(lockedUntilDate)}.`
+      )
+      return
+    }
     const stName = getStudentName(log.student_id)
     const ok = window.confirm(
       `Bạn có chắc muốn xóa lượt chấm điểm của "${stName}" ngày ${formatDisplayDate(log.score_date)} không?`
@@ -321,6 +353,13 @@ export default function LeaderDashboard({ currentUser }) {
   async function handleSaveScore(e) {
     e.preventDefault()
     if (!selectedStudentId || !selectedCriterionId) return
+
+    if (isDateLocked(scoreDate)) {
+      setMessage(
+        `Ngày ${formatDisplayDate(scoreDate)} đã bị khóa sổ (khóa đến ${formatDisplayDate(lockedUntilDate)}). Vui lòng chọn ngày sau ngày khóa sổ.`
+      )
+      return
+    }
 
     const criterion = criteria.find((c) => String(c.id) === String(selectedCriterionId))
     if (!criterion) return
@@ -404,6 +443,8 @@ export default function LeaderDashboard({ currentUser }) {
   const yesterdayYMD = getLocalDateYMD(-1)
   const absentPCount = Object.values(absentMap).filter((v) => v === 'P').length
   const absentKCount = Object.values(absentMap).filter((v) => v === 'K').length
+  const scoreDateLocked = isDateLocked(scoreDate)
+  const attDateLocked = isDateLocked(attendanceDate)
 
   return (
     <section className="dashboard-content">
@@ -411,6 +452,23 @@ export default function LeaderDashboard({ currentUser }) {
         Cổng chấm điểm Ban cán sự – Lớp {className}
         {assignedGroup ? ` (Phụ trách Tổ ${assignedGroup})` : ''}
       </h2>
+
+      {lockedUntilDate && (
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            padding: '10px 14px',
+            borderRadius: '10px',
+            marginBottom: '14px',
+            fontSize: '14px',
+            fontWeight: 600,
+          }}
+        >
+          🔒 Giáo viên đã khóa sổ dữ liệu đến ngày <strong>{formatDisplayDate(lockedUntilDate)}</strong>. Các ngày từ {formatDisplayDate(lockedUntilDate)} trở về trước không thể thêm, sửa hoặc xóa.
+        </div>
+      )}
 
       {message && <div className="status-banner">{message}</div>}
 
@@ -534,8 +592,19 @@ export default function LeaderDashboard({ currentUser }) {
                   {loadingLogs ? 'Đang tải...' : '🔄 Tải dữ liệu ngày'}
                 </button>
 
-                <button type="submit" className="primary-btn" disabled={isSaving}>
-                  {isSaving ? 'Đang lưu...' : editingLogId ? 'Cập nhật' : 'Lưu điểm'}
+                <button
+                  type="submit"
+                  className="primary-btn"
+                  disabled={isSaving || scoreDateLocked}
+                  title={scoreDateLocked ? 'Ngày này đã bị khóa sổ' : ''}
+                >
+                  {scoreDateLocked
+                    ? '🔒 Đã khóa sổ'
+                    : isSaving
+                    ? 'Đang lưu...'
+                    : editingLogId
+                    ? 'Cập nhật'
+                    : 'Lưu điểm'}
                 </button>
 
                 {editingLogId && (
@@ -629,7 +698,7 @@ export default function LeaderDashboard({ currentUser }) {
                 <button
                   type="button"
                   onClick={handleMarkAllPresent}
-                  disabled={isSavingAttendance || loadingAttendance || students.length === 0}
+                  disabled={isSavingAttendance || loadingAttendance || students.length === 0 || attDateLocked}
                   style={{
                     padding: '10px 12px',
                     borderRadius: '10px',
@@ -637,8 +706,9 @@ export default function LeaderDashboard({ currentUser }) {
                     background: '#dcfce7',
                     color: '#15803d',
                     fontWeight: 700,
-                    cursor: 'pointer',
+                    cursor: attDateLocked ? 'not-allowed' : 'pointer',
                     whiteSpace: 'nowrap',
+                    opacity: attDateLocked ? 0.6 : 1,
                   }}
                   title="Xác nhận toàn tổ có mặt đầy đủ trong buổi này và lưu"
                 >
@@ -648,9 +718,9 @@ export default function LeaderDashboard({ currentUser }) {
                   type="button"
                   className="primary-btn"
                   onClick={handleSaveAttendance}
-                  disabled={isSavingAttendance || loadingAttendance || students.length === 0}
+                  disabled={isSavingAttendance || loadingAttendance || students.length === 0 || attDateLocked}
                 >
-                  {isSavingAttendance ? 'Đang lưu...' : '💾 Lưu điểm danh'}
+                  {attDateLocked ? '🔒 Đã khóa sổ' : isSavingAttendance ? 'Đang lưu...' : '💾 Lưu điểm danh'}
                 </button>
               </div>
             </div>
@@ -687,6 +757,7 @@ export default function LeaderDashboard({ currentUser }) {
                             <div style={{ display: 'flex', gap: '8px' }}>
                               <button
                                 type="button"
+                                disabled={attDateLocked}
                                 onClick={() => toggleAbsentStatus(st.id, 'P')}
                                 title="Vắng có phép (P)"
                                 style={{
@@ -696,13 +767,15 @@ export default function LeaderDashboard({ currentUser }) {
                                   background: status === 'P' ? '#0284c7' : '#e0f2fe',
                                   color: status === 'P' ? '#ffffff' : '#0369a1',
                                   fontWeight: 700,
-                                  cursor: 'pointer',
+                                  cursor: attDateLocked ? 'not-allowed' : 'pointer',
+                                  opacity: attDateLocked ? 0.6 : 1,
                                 }}
                               >
                                 P
                               </button>
                               <button
                                 type="button"
+                                disabled={attDateLocked}
                                 onClick={() => toggleAbsentStatus(st.id, 'K')}
                                 title="Vắng không phép (K)"
                                 style={{
@@ -712,7 +785,8 @@ export default function LeaderDashboard({ currentUser }) {
                                   background: status === 'K' ? '#dc2626' : '#fee2e2',
                                   color: status === 'K' ? '#ffffff' : '#b91c1c',
                                   fontWeight: 700,
-                                  cursor: 'pointer',
+                                  cursor: attDateLocked ? 'not-allowed' : 'pointer',
+                                  opacity: attDateLocked ? 0.6 : 1,
                                 }}
                               >
                                 K
@@ -768,53 +842,62 @@ export default function LeaderDashboard({ currentUser }) {
                       </td>
                     </tr>
                   ) : (
-                    logs.map((log) => (
-                      <tr key={log.id}>
-                        <td>{formatDisplayDate(log.score_date)}</td>
-                        <td><strong>{getStudentName(log.student_id)}</strong></td>
-                        <td>{getCriterionName(log.criterion_id)}</td>
-                        <td>{log.quantity}</td>
-                        <td>
-                          <span className={log.total_points >= 0 ? 'point-plus' : 'point-minus'}>
-                            {log.total_points > 0 ? `+${log.total_points}` : log.total_points}
-                          </span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(log)}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: '6px',
-                                border: '1px solid #0284c7',
-                                background: '#e0f2fe',
-                                color: '#0369a1',
-                                cursor: 'pointer',
-                                fontWeight: 600,
-                              }}
-                            >
-                              Sửa
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteLog(log)}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: '6px',
-                                border: '1px solid #dc2626',
-                                background: '#fee2e2',
-                                color: '#b91c1c',
-                                cursor: 'pointer',
-                                fontWeight: 600,
-                              }}
-                            >
-                              Xóa
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                    logs.map((log) => {
+                      const rowLocked = isDateLocked(log.score_date)
+                      return (
+                        <tr key={log.id}>
+                          <td>{formatDisplayDate(log.score_date)}</td>
+                          <td><strong>{getStudentName(log.student_id)}</strong></td>
+                          <td>{getCriterionName(log.criterion_id)}</td>
+                          <td>{log.quantity}</td>
+                          <td>
+                            <span className={log.total_points >= 0 ? 'point-plus' : 'point-minus'}>
+                              {log.total_points > 0 ? `+${log.total_points}` : log.total_points}
+                            </span>
+                          </td>
+                          <td>
+                            {rowLocked ? (
+                              <span style={{ fontSize: '12px', color: '#92400e', fontWeight: 600 }}>
+                                🔒 Đã khóa sổ
+                              </span>
+                            ) : (
+                              <div style={{ display: 'flex', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(log)}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #0284c7',
+                                    background: '#e0f2fe',
+                                    color: '#0369a1',
+                                    cursor: 'pointer',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLog(log)}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #dc2626',
+                                    background: '#fee2e2',
+                                    color: '#b91c1c',
+                                    cursor: 'pointer',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  Xóa
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })
                   )}
                 </tbody>
               </table>
