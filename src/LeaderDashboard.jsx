@@ -2,13 +2,23 @@ import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 const SESSION_OPTIONS = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5']
-const FULL_ATTENDANCE_NOTE = 'AUTO_FULL_CHECK'
 
 function getLocalDateYMD(offsetDays = 0) {
   const now = new Date()
   now.setDate(now.getDate() + offsetDays)
   const tzOffsetMs = now.getTimezoneOffset() * 60000
   return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 10)
+}
+
+export function isFullAttendanceMarker(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return false
+  const countByStudent = {}
+  for (const r of rows) {
+    const k = String(r.student_id)
+    countByStudent[k] = (countByStudent[k] || 0) + 1
+    if (countByStudent[k] >= 2) return true
+  }
+  return false
 }
 
 export default function LeaderDashboard({ currentUser }) {
@@ -75,7 +85,7 @@ export default function LeaderDashboard({ currentUser }) {
 
       const { data, error } = await supabase
         .from('student_attendance_logs')
-        .select('student_id, status, note')
+        .select('student_id, status')
         .eq('recorded_by', currentUser.id)
         .eq('attendance_date', targetDate)
         .eq('session_label', targetSession)
@@ -83,17 +93,18 @@ export default function LeaderDashboard({ currentUser }) {
 
       if (error) throw error
 
+      const rows = data || []
+      const isFull = isFullAttendanceMarker(rows)
       const nextMap = {}
-      let foundFullMarker = false
-      ;(data || []).forEach((row) => {
-        if (row.note === FULL_ATTENDANCE_NOTE) {
-          foundFullMarker = true
-        } else if (row.status === 'P' || row.status === 'K') {
-          nextMap[String(row.student_id)] = row.status
-        }
-      })
+      if (!isFull) {
+        rows.forEach((row) => {
+          if (row.status === 'P' || row.status === 'K') {
+            nextMap[String(row.student_id)] = row.status
+          }
+        })
+      }
       setAbsentMap(nextMap)
-      setHasConfirmedFull(foundFullMarker)
+      setHasConfirmedFull(isFull)
     } catch (err) {
       setMessage('Lỗi tải điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -155,27 +166,37 @@ export default function LeaderDashboard({ currentUser }) {
           attendance_date: attendanceDate,
           session_label: sessionLabel,
           status: targetAbsentMap[String(st.id)],
-          note: null,
           recorded_by: currentUser.id,
           updated_at: new Date().toISOString(),
         }))
 
       if (rowsToInsert.length === 0 && markFullWhenEmpty && students[0]) {
+        const nowIso = new Date().toISOString()
+        const fullMarkerRows = [
+          {
+            class_id: assignedClassId,
+            group_number: assignedGroup,
+            student_id: students[0].id,
+            attendance_date: attendanceDate,
+            session_label: sessionLabel,
+            status: 'P',
+            recorded_by: currentUser.id,
+            updated_at: nowIso,
+          },
+          {
+            class_id: assignedClassId,
+            group_number: assignedGroup,
+            student_id: students[0].id,
+            attendance_date: attendanceDate,
+            session_label: sessionLabel,
+            status: 'P',
+            recorded_by: currentUser.id,
+            updated_at: nowIso,
+          },
+        ]
         const { error: fullErr } = await supabase
           .from('student_attendance_logs')
-          .insert([
-            {
-              class_id: assignedClassId,
-              group_number: assignedGroup,
-              student_id: students[0].id,
-              attendance_date: attendanceDate,
-              session_label: sessionLabel,
-              status: 'P',
-              note: FULL_ATTENDANCE_NOTE,
-              recorded_by: currentUser.id,
-              updated_at: new Date().toISOString(),
-            },
-          ])
+          .insert(fullMarkerRows)
         if (fullErr) throw fullErr
         setHasConfirmedFull(true)
         setMessage(
