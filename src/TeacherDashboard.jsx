@@ -111,7 +111,11 @@ export default function TeacherDashboard({
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
-  // Bộ lọc xem & thống kê điểm danh vắng (P/K) theo ngày
+  // Bộ lọc xem & thống kê điểm danh vắng (P/K) theo ngày hoặc khoảng thời gian
+  const [attViewMode, setAttViewMode] = useState('DAY') // 'DAY' | 'SUMMARY'
+  const [attSummaryRange, setAttSummaryRange] = useState('THIS_WEEK') // 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM' | 'ALL'
+  const [attStartDate, setAttStartDate] = useState(() => getCurrentWeekRange().start)
+  const [attEndDate, setAttEndDate] = useState(() => getCurrentWeekRange().end)
   const [attFilterDate, setAttFilterDate] = useState(() => toLocalYMD())
   const [attFilterGroup, setAttFilterGroup] = useState('ALL')
   const [attFilterSession, setAttFilterSession] = useState('ALL')
@@ -380,10 +384,56 @@ export default function TeacherDashboard({
     }
   }
 
-  // Xuất báo cáo điểm danh vắng ngày đang chọn ra Excel
+  function handleSelectAttSummaryPreset(preset) {
+    setAttSummaryRange(preset)
+    if (preset === 'THIS_WEEK') {
+      const wk = getCurrentWeekRange()
+      setAttStartDate(wk.start)
+      setAttEndDate(wk.end)
+    } else if (preset === 'THIS_MONTH') {
+      const mo = getCurrentMonthRange()
+      setAttStartDate(mo.start)
+      setAttEndDate(mo.end)
+    }
+  }
+
+  // Xuất báo cáo điểm danh (theo ngày đang xem hoặc theo kỳ tổng hợp) ra Excel
   function handleExportAttendanceExcel() {
     const safeClassName = (currentClassName || 'Lop').replace(/[/\\?%*:|"<> ]+/g, '_')
     const wb = XLSX.utils.book_new()
+
+    if (attViewMode === 'SUMMARY') {
+      const rows = [
+        [`TỔNG HỢP CHUYÊN CẦN (P / K) – LỚP ${currentClassName.toUpperCase()} – NĂM HỌC ${currentSchoolYear}`],
+        [`Kỳ tổng hợp: ${attSummaryLabel}`, '', `Ngày xuất: ${new Date().toLocaleDateString('vi-VN')}`],
+        [],
+        ['STT', 'Họ và tên', 'Tổ', 'Vắng có phép (P)', 'Vắng không phép (K)', 'Tổng lượt vắng', 'Chi tiết ngày & buổi vắng'],
+        ...studentAttendanceSummary.map((item, idx) => [
+          idx + 1,
+          item.full_name,
+          `Tổ ${item.group_number}`,
+          item.pCount,
+          item.kCount,
+          item.totalAbsent,
+          item.detailText,
+        ]),
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      ws['!cols'] = [
+        { wch: 6 },
+        { wch: 26 },
+        { wch: 10 },
+        { wch: 16 },
+        { wch: 18 },
+        { wch: 15 },
+        { wch: 42 },
+      ]
+      XLSX.utils.book_append_sheet(wb, ws, 'TongHopChuyenCan')
+      const fileName = `Tong_Hop_Chuyen_Can_Lop_${safeClassName}_${attSummaryRange}_${toLocalYMD()}.xlsx`
+      XLSX.writeFile(wb, fileName)
+      setMessage(`Đã xuất file tổng hợp chuyên cần "${fileName}" thành công!`)
+      return
+    }
 
     const rows = [
       [`BÁO CÁO ĐIỂM DANH VẮNG MẶT – LỚP ${currentClassName.toUpperCase()} – NĂM HỌC ${currentSchoolYear}`],
@@ -1489,8 +1539,10 @@ export default function TeacherDashboard({
   const previewNewClassName = `${newClassGrade}/${String(newClassNumber).replace(/[^\d]/g, '') || '?'}`
 
   const todayStr = toLocalYMD()
+  const weekRange = getCurrentWeekRange()
+  const monthRange = getCurrentMonthRange()
 
-  // Thống kê điểm danh vắng (P/K) theo ngày đang chọn ở tab Điểm danh
+  // Thống kê điểm danh vắng (P/K) theo ngày đang chọn ở chế độ xem từng ngày
   const dailyAttendanceAll = attendanceLogs.filter((a) => a.attendance_date === attFilterDate)
   const dailyPCount = dailyAttendanceAll.filter((a) => a.status === 'P').length
   const dailyKCount = dailyAttendanceAll.filter((a) => a.status === 'K').length
@@ -1536,6 +1588,63 @@ export default function TeacherDashboard({
     }
   })
 
+  // Lọc điểm danh theo kỳ (Tuần này / Tháng này / Tùy chọn / Tất cả) để tổng hợp chuyên cần
+  const rangeAttendanceLogs = attendanceLogs.filter((a) => {
+    const d = a.attendance_date
+    if (!d) return false
+    if (attSummaryRange === 'THIS_WEEK') return d >= weekRange.start && d <= weekRange.end
+    if (attSummaryRange === 'THIS_MONTH') return d >= monthRange.start && d <= monthRange.end
+    if (attSummaryRange === 'CUSTOM') {
+      if (attStartDate && d < attStartDate) return false
+      if (attEndDate && d > attEndDate) return false
+      return true
+    }
+    return true
+  })
+
+  let attSummaryLabel = 'Tất cả thời gian'
+  if (attSummaryRange === 'THIS_WEEK') {
+    attSummaryLabel = `Tuần này (${formatVNDate(weekRange.start)} – ${formatVNDate(weekRange.end)})`
+  } else if (attSummaryRange === 'THIS_MONTH') {
+    attSummaryLabel = `Tháng này (${formatVNDate(monthRange.start)} – ${formatVNDate(monthRange.end)})`
+  } else if (attSummaryRange === 'CUSTOM') {
+    if (attStartDate && attEndDate) {
+      attSummaryLabel = `Từ ${formatVNDate(attStartDate)} đến ${formatVNDate(attEndDate)}`
+    } else if (attStartDate) {
+      attSummaryLabel = `Từ ${formatVNDate(attStartDate)} trở đi`
+    } else if (attEndDate) {
+      attSummaryLabel = `Đến ${formatVNDate(attEndDate)}`
+    }
+  }
+
+  const studentAttendanceSummary = students
+    .filter((st) => (attFilterGroup === 'ALL' ? true : st.group_number === Number(attFilterGroup)))
+    .map((st) => {
+      const rows = rangeAttendanceLogs.filter((r) => r.student_id === st.id)
+      const pCount = rows.filter((r) => r.status === 'P').length
+      const kCount = rows.filter((r) => r.status === 'K').length
+      const detailText = rows
+        .map((r) => `${formatVNDate(r.attendance_date)} (${r.session_label || 'Buổi sáng'}: ${r.status})`)
+        .join(', ')
+      return {
+        ...st,
+        pCount,
+        kCount,
+        totalAbsent: pCount + kCount,
+        detailText: detailText || '—',
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.kCount - a.kCount ||
+        b.totalAbsent - a.totalAbsent ||
+        a.group_number - b.group_number ||
+        a.full_name.localeCompare(b.full_name)
+    )
+
+  const summaryTotalP = studentAttendanceSummary.reduce((s, r) => s + r.pCount, 0)
+  const summaryTotalK = studentAttendanceSummary.reduce((s, r) => s + r.kCount, 0)
+
   // Số lượt vắng trong ngày hôm nay (hiển thị nhanh trên thẻ Bảng điều khiển)
   const todayAbsentRows = attendanceLogs.filter((a) => a.attendance_date === todayStr)
   const todayPCount = todayAbsentRows.filter((a) => a.status === 'P').length
@@ -1560,8 +1669,6 @@ export default function TeacherDashboard({
     return getProfileLabel(a.user_id).localeCompare(getProfileLabel(b.user_id))
   })
 
-  const weekRange = getCurrentWeekRange()
-  const monthRange = getCurrentMonthRange()
   const isInvalidCustomRange =
     timeFilter === 'CUSTOM' &&
     Boolean(customStartDate) &&
@@ -1570,6 +1677,21 @@ export default function TeacherDashboard({
 
   const filteredLogs = scoreLogs.filter((log) => {
     const d = log.score_date
+    if (!d) return false
+    if (timeFilter === 'TODAY') return d === todayStr
+    if (timeFilter === 'THIS_WEEK') return d >= weekRange.start && d <= weekRange.end
+    if (timeFilter === 'THIS_MONTH') return d >= monthRange.start && d <= monthRange.end
+    if (timeFilter === 'CUSTOM') {
+      if (customStartDate && d < customStartDate) return false
+      if (customEndDate && d > customEndDate) return false
+      return true
+    }
+    return true
+  })
+
+  // Điểm danh trong đúng phạm vi thời gian của tab Thi đua (để đưa vào sheet ChuyenCan_PK)
+  const rankingPeriodAttendance = attendanceLogs.filter((a) => {
+    const d = a.attendance_date
     if (!d) return false
     if (timeFilter === 'TODAY') return d === todayStr
     if (timeFilter === 'THIS_WEEK') return d >= weekRange.start && d <= weekRange.end
@@ -1621,15 +1743,38 @@ export default function TeacherDashboard({
       const logs = filteredLogs.filter((l) => l.student_id === st.id)
       const plus = logs.filter((l) => l.total_points > 0).reduce((s, l) => s + l.total_points, 0)
       const minus = logs.filter((l) => l.total_points < 0).reduce((s, l) => s + l.total_points, 0)
+      const stAtt = rankingPeriodAttendance.filter((a) => a.student_id === st.id)
+      const pCount = stAtt.filter((a) => a.status === 'P').length
+      const kCount = stAtt.filter((a) => a.status === 'K').length
       return {
         ...st,
         logCount: logs.length,
         plus,
         minus,
         total: plus + minus,
+        pCount,
+        kCount,
       }
     })
     .sort((a, b) => b.total - a.total || a.full_name.localeCompare(b.full_name))
+
+  // Danh sách học sinh cần giáo viên lưu ý trong kỳ đang chọn (có vắng K hoặc điểm trừ)
+  const watchlistStudents = students
+    .map((st) => {
+      const logs = filteredLogs.filter((l) => l.student_id === st.id)
+      const minus = logs.filter((l) => l.total_points < 0).reduce((s, l) => s + l.total_points, 0)
+      const stAtt = rankingPeriodAttendance.filter((a) => a.student_id === st.id)
+      const pCount = stAtt.filter((a) => a.status === 'P').length
+      const kCount = stAtt.filter((a) => a.status === 'K').length
+      return {
+        ...st,
+        minus,
+        pCount,
+        kCount,
+      }
+    })
+    .filter((st) => st.kCount > 0 || st.minus < 0)
+    .sort((a, b) => b.kCount - a.kCount || a.minus - b.minus || a.full_name.localeCompare(b.full_name))
 
   const groupRanking = Array.from({ length: groupCount }, (_, i) => i + 1)
     .map((num) => {
@@ -1647,7 +1792,7 @@ export default function TeacherDashboard({
     })
     .sort((a, b) => b.total - a.total || a.groupNumber - b.groupNumber)
 
-  // Xuất báo cáo thi đua ra file Excel (3 sheet: XepHangTo, DiemCaNhan, NhatKyChamDiem)
+  // Xuất báo cáo thi đua ra file Excel (4 sheet: XepHangTo, DiemCaNhan, ChuyenCan_PK, NhatKyChamDiem)
   function handleExportRankingExcel() {
     if (isInvalidCustomRange) {
       setMessage('Ngày bắt đầu đang lớn hơn ngày kết thúc. Vui lòng chọn lại khoảng ngày hợp lệ trước khi xuất Excel.')
@@ -1716,6 +1861,44 @@ export default function TeacherDashboard({
     ]
     XLSX.utils.book_append_sheet(wb, wsStudents, 'DiemCaNhan')
 
+    const attendanceSheetRows = [
+      [`TỔNG HỢP CHUYÊN CẦN (P / K) – LỚP ${currentClassName.toUpperCase()} – NĂM HỌC ${currentSchoolYear}`],
+      [`Phạm vi thống kê: ${activeTimeLabel}`, '', '', `Ngày xuất: ${exportDateDisplay}`],
+      [],
+      ['STT', 'Họ và tên', 'Tổ', 'Vắng có phép (P)', 'Vắng không phép (K)', 'Tổng lượt vắng', 'Chi tiết ngày & buổi vắng'],
+      ...students
+        .slice()
+        .sort((a, b) => a.group_number - b.group_number || a.full_name.localeCompare(b.full_name))
+        .map((st, idx) => {
+          const rows = rankingPeriodAttendance.filter((r) => r.student_id === st.id)
+          const pCount = rows.filter((r) => r.status === 'P').length
+          const kCount = rows.filter((r) => r.status === 'K').length
+          const detailText = rows
+            .map((r) => `${formatVNDate(r.attendance_date)} (${r.session_label || 'Buổi sáng'}: ${r.status})`)
+            .join(', ')
+          return [
+            idx + 1,
+            st.full_name,
+            `Tổ ${st.group_number}`,
+            pCount,
+            kCount,
+            pCount + kCount,
+            detailText || '—',
+          ]
+        }),
+    ]
+    const wsAttendance = XLSX.utils.aoa_to_sheet(attendanceSheetRows)
+    wsAttendance['!cols'] = [
+      { wch: 6 },
+      { wch: 26 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 18 },
+      { wch: 15 },
+      { wch: 42 },
+    ]
+    XLSX.utils.book_append_sheet(wb, wsAttendance, 'ChuyenCan_PK')
+
     const logSheetRows = [
       [`NHẬT KÝ CHI TIẾT CHẤM ĐIỂM – LỚP ${currentClassName.toUpperCase()} – NĂM HỌC ${currentSchoolYear}`],
       [`Phạm vi thống kê: ${activeTimeLabel}`, '', '', `Ngày xuất: ${exportDateDisplay}`],
@@ -1755,7 +1938,7 @@ export default function TeacherDashboard({
 
     const fileName = `Bao_Cao_Thi_Dua_Lop_${safeClassName}_${safeYear}_${exportTimeSlug}.xlsx`
     XLSX.writeFile(wb, fileName)
-    setMessage(`Đã xuất file báo cáo Excel "${fileName}" thành công!`)
+    setMessage(`Đã xuất file báo cáo Excel "${fileName}" (gồm 4 sheet: Xếp hạng tổ, Điểm cá nhân, Chuyên cần P/K, Nhật ký) thành công!`)
   }
 
   const rankBadges = ['🥇 Hạng 1', '🥈 Hạng 2', '🥉 Hạng 3']
@@ -2034,7 +2217,7 @@ export default function TeacherDashboard({
                       ? 'Chưa ghi nhận vắng'
                       : `${todayAbsentRows.length} lượt vắng (P: ${todayPCount}, K: ${todayKCount})`}
                   </p>
-                  <span className="badge-open">Xem chi tiết theo ngày →</span>
+                  <span className="badge-open">Xem ngày &amp; tổng hợp kỳ →</span>
                 </button>
 
                 <button
@@ -2053,17 +2236,17 @@ export default function TeacherDashboard({
         </>
       )}
 
-      {/* THEO DÕI & THỐNG KÊ ĐIỂM DANH VẮNG MẶT (P / K) THEO NGÀY */}
+      {/* THEO DÕI & THỐNG KÊ ĐIỂM DANH VẮNG MẶT (P / K) THEO NGÀY & KỲ */}
       {activeTab === 'attendance' && activeClass && (
         <>
           <div className="panel" style={{ marginBottom: '20px' }}>
             <div className="sub-nav" style={{ marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
               <div>
                 <h2 style={{ margin: 0 }}>
-                  📅 Thống kê điểm danh vắng mặt (P / K) – Lớp {currentClassName} ({currentSchoolYear})
+                  📅 Điểm danh &amp; chuyên cần (P / K) – Lớp {currentClassName} ({currentSchoolYear})
                 </h2>
                 <p className="subtitle" style={{ margin: '4px 0 0' }}>
-                  <strong>P</strong> = Vắng có phép · <strong>K</strong> = Vắng không phép (học sinh không có tên trong bảng là đi học đầy đủ).
+                  <strong>P</strong> = Vắng có phép · <strong>K</strong> = Vắng không phép (không có tên trong danh sách vắng = đi học đầy đủ).
                 </p>
               </div>
 
@@ -2081,252 +2264,414 @@ export default function TeacherDashboard({
                   className="primary-btn"
                   onClick={handleExportAttendanceExcel}
                 >
-                  📥 Xuất Excel ngày {formatVNDate(attFilterDate)}
+                  📥 Xuất Excel {attViewMode === 'SUMMARY' ? 'tổng hợp kỳ' : `ngày ${formatVNDate(attFilterDate)}`}
                 </button>
               </div>
             </div>
 
-            {/* Thanh chọn Ngày, Tổ và Buổi/Tiết */}
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: '12px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                padding: '12px 14px',
-                marginBottom: '16px',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <label style={{ fontWeight: 700, color: '#0f172a' }}>Chọn ngày:</label>
-                <input
-                  type="date"
-                  value={attFilterDate}
-                  onChange={(e) => {
-                    setAttFilterDate(e.target.value)
-                    setAttFilterSession('ALL')
-                  }}
+            {/* Chuyển chế độ: Xem theo từng ngày / Tổng hợp cộng dồn theo kỳ */}
+            <div className="filter-bar" style={{ marginBottom: '14px' }}>
+              <button
+                type="button"
+                className={attViewMode === 'DAY' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setAttViewMode('DAY')}
+              >
+                📆 Chi tiết theo ngày
+              </button>
+              <button
+                type="button"
+                className={attViewMode === 'SUMMARY' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setAttViewMode('SUMMARY')}
+              >
+                📊 Tổng hợp tuần / tháng / khoảng ngày
+              </button>
+            </div>
+
+            {attViewMode === 'DAY' ? (
+              <>
+                <div
                   style={{
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #0284c7',
-                    background: '#ffffff',
-                    fontWeight: 600,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '12px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    padding: '12px 14px',
+                    marginBottom: '16px',
                   }}
-                />
-                {attFilterDate !== todayStr && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttFilterDate(todayStr)
-                      setAttFilterSession('ALL')
-                    }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontWeight: 700, color: '#0f172a' }}>Chọn ngày:</label>
+                    <input
+                      type="date"
+                      value={attFilterDate}
+                      onChange={(e) => {
+                        setAttFilterDate(e.target.value)
+                        setAttFilterSession('ALL')
+                      }}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #0284c7',
+                        background: '#ffffff',
+                        fontWeight: 600,
+                      }}
+                    />
+                    {attFilterDate !== todayStr && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttFilterDate(todayStr)
+                          setAttFilterSession('ALL')
+                        }}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          cursor: 'pointer',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Hôm nay
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontWeight: 600, color: '#334155' }}>Lọc theo tổ:</label>
+                    <select
+                      value={attFilterGroup}
+                      onChange={(e) => setAttFilterGroup(e.target.value)}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                      }}
+                    >
+                      <option value="ALL">Tất cả ({groupCount} tổ)</option>
+                      {Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => (
+                        <option key={num} value={String(num)}>
+                          Tổ {num}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontWeight: 600, color: '#334155' }}>Buổi / Tiết:</label>
+                    <select
+                      value={attFilterSession}
+                      onChange={(e) => setAttFilterSession(e.target.value)}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                      }}
+                    >
+                      <option value="ALL">Tất cả buổi/tiết ({dailyAttendanceAll.length})</option>
+                      {dailySessionOptions.map((ses) => (
+                        <option key={ses} value={ses}>
+                          {ses}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                    gap: '12px',
+                    marginBottom: '16px',
+                  }}
+                >
+                  <div
                     style={{
-                      padding: '6px 10px',
-                      borderRadius: '8px',
+                      background: '#f1f5f9',
                       border: '1px solid #cbd5e1',
-                      background: '#ffffff',
-                      cursor: 'pointer',
-                      fontSize: '13px',
-                      fontWeight: 600,
+                      borderRadius: '10px',
+                      padding: '12px 14px',
                     }}
                   >
-                    Hôm nay
-                  </button>
-                )}
-              </div>
+                    <div style={{ fontSize: '13px', color: '#475569' }}>
+                      Tổng lượt vắng ngày {formatVNDate(attFilterDate)}
+                    </div>
+                    <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                      {dailyAttendanceAll.length} lượt
+                    </div>
+                  </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <label style={{ fontWeight: 600, color: '#334155' }}>Lọc theo tổ:</label>
-                <select
-                  value={attFilterGroup}
-                  onChange={(e) => setAttFilterGroup(e.target.value)}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                  }}
-                >
-                  <option value="ALL">Tất cả ({groupCount} tổ)</option>
-                  {Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => (
-                    <option key={num} value={String(num)}>
-                      Tổ {num}
-                    </option>
+                  <div
+                    style={{
+                      background: '#e0f2fe',
+                      border: '1px solid #7dd3fc',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <div style={{ fontSize: '13px', color: '#0369a1', fontWeight: 600 }}>
+                      Vắng có phép (P)
+                    </div>
+                    <div style={{ fontSize: '22px', fontWeight: 800, color: '#0369a1', marginTop: '4px' }}>
+                      {dailyPCount} lượt
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      background: '#fee2e2',
+                      border: '1px solid #fca5a5',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <div style={{ fontSize: '13px', color: '#b91c1c', fontWeight: 600 }}>
+                      Vắng không phép (K)
+                    </div>
+                    <div style={{ fontSize: '22px', fontWeight: 800, color: '#b91c1c', marginTop: '4px' }}>
+                      {dailyKCount} lượt
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+                  {attendanceGroupSummary.map((g) => (
+                    <span
+                      key={g.groupNumber}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '999px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        background: g.total === 0 ? '#dcfce7' : '#fffbeb',
+                        color: g.total === 0 ? '#15803d' : '#92400e',
+                        border: g.total === 0 ? '1px solid #86efac' : '1px solid #fcd34d',
+                      }}
+                    >
+                      Tổ {g.groupNumber}:{' '}
+                      {g.total === 0 ? 'Đủ sĩ số' : `P: ${g.pCount}, K: ${g.kCount}`}
+                    </span>
                   ))}
-                </select>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <label style={{ fontWeight: 600, color: '#334155' }}>Buổi / Tiết:</label>
-                <select
-                  value={attFilterSession}
-                  onChange={(e) => setAttFilterSession(e.target.value)}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                  }}
-                >
-                  <option value="ALL">Tất cả buổi/tiết ({dailyAttendanceAll.length})</option>
-                  {dailySessionOptions.map((ses) => (
-                    <option key={ses} value={ses}>
-                      {ses}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Thống kê tổng hợp ngày đang chọn */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                gap: '12px',
-                marginBottom: '16px',
-              }}
-            >
-              <div
-                style={{
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '10px',
-                  padding: '12px 14px',
-                }}
-              >
-                <div style={{ fontSize: '13px', color: '#475569' }}>
-                  Tổng lượt vắng ngày {formatVNDate(attFilterDate)}
                 </div>
-                <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                  {dailyAttendanceAll.length} lượt
-                </div>
-              </div>
 
-              <div
-                style={{
-                  background: '#e0f2fe',
-                  border: '1px solid #7dd3fc',
-                  borderRadius: '10px',
-                  padding: '12px 14px',
-                }}
-              >
-                <div style={{ fontSize: '13px', color: '#0369a1', fontWeight: 600 }}>
-                  Vắng có phép (P)
-                </div>
-                <div style={{ fontSize: '22px', fontWeight: 800, color: '#0369a1', marginTop: '4px' }}>
-                  {dailyPCount} lượt
-                </div>
-              </div>
-
-              <div
-                style={{
-                  background: '#fee2e2',
-                  border: '1px solid #fca5a5',
-                  borderRadius: '10px',
-                  padding: '12px 14px',
-                }}
-              >
-                <div style={{ fontSize: '13px', color: '#b91c1c', fontWeight: 600 }}>
-                  Vắng không phép (K)
-                </div>
-                <div style={{ fontSize: '22px', fontWeight: 800, color: '#b91c1c', marginTop: '4px' }}>
-                  {dailyKCount} lượt
-                </div>
-              </div>
-            </div>
-
-            {/* Tóm tắt nhanh từng tổ trong ngày */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
-              {attendanceGroupSummary.map((g) => (
-                <span
-                  key={g.groupNumber}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '999px',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    background: g.total === 0 ? '#dcfce7' : '#fffbeb',
-                    color: g.total === 0 ? '#15803d' : '#92400e',
-                    border: g.total === 0 ? '1px solid #86efac' : '1px solid #fcd34d',
-                  }}
-                >
-                  Tổ {g.groupNumber}:{' '}
-                  {g.total === 0 ? 'Đủ sĩ số' : `P: ${g.pCount}, K: ${g.kCount}`}
-                </span>
-              ))}
-            </div>
-
-            {/* Bảng chi tiết từng học sinh vắng */}
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '56px' }}>STT</th>
-                    <th>Học sinh vắng</th>
-                    <th style={{ width: '90px' }}>Tổ</th>
-                    <th style={{ width: '130px' }}>Buổi / Tiết</th>
-                    <th style={{ width: '190px' }}>Trạng thái vắng</th>
-                    <th>Người ghi nhận</th>
-                    <th style={{ width: '90px' }}>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayedAttendanceLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan="7" className="empty-cell">
-                        Không có học sinh nào vắng trong ngày {formatVNDate(attFilterDate)} theo điều kiện đang lọc.
-                      </td>
-                    </tr>
-                  ) : (
-                    displayedAttendanceLogs.map((att, idx) => {
-                      const st = getStudentInfo(att.student_id)
-                      const grp = st ? st.group_number : att.group_number
-                      const isPermitted = att.status === 'P'
-                      return (
-                        <tr key={att.id}>
-                          <td>{idx + 1}</td>
-                          <td>
-                            <strong>{st ? st.full_name : `HS #${att.student_id}`}</strong>
-                          </td>
-                          <td>{grp ? `Tổ ${grp}` : '—'}</td>
-                          <td>{att.session_label || 'Buổi sáng'}</td>
-                          <td>
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                padding: '4px 10px',
-                                borderRadius: '999px',
-                                fontWeight: 700,
-                                fontSize: '13px',
-                                background: isPermitted ? '#e0f2fe' : '#fee2e2',
-                                color: isPermitted ? '#0369a1' : '#b91c1c',
-                              }}
-                            >
-                              {isPermitted ? 'P – Vắng có phép' : 'K – Vắng không phép'}
-                            </span>
-                          </td>
-                          <td>{getProfileLabel(att.recorded_by)}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="danger-link"
-                              onClick={() => handleDeleteAttendanceLog(att)}
-                            >
-                              Xóa
-                            </button>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '56px' }}>STT</th>
+                        <th>Học sinh vắng</th>
+                        <th style={{ width: '90px' }}>Tổ</th>
+                        <th style={{ width: '130px' }}>Buổi / Tiết</th>
+                        <th style={{ width: '190px' }}>Trạng thái vắng</th>
+                        <th>Người ghi nhận</th>
+                        <th style={{ width: '90px' }}>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {displayedAttendanceLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan="7" className="empty-cell">
+                            Không có học sinh nào vắng trong ngày {formatVNDate(attFilterDate)} theo điều kiện đang lọc.
                           </td>
                         </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                      ) : (
+                        displayedAttendanceLogs.map((att, idx) => {
+                          const st = getStudentInfo(att.student_id)
+                          const grp = st ? st.group_number : att.group_number
+                          const isPermitted = att.status === 'P'
+                          return (
+                            <tr key={att.id}>
+                              <td>{idx + 1}</td>
+                              <td>
+                                <strong>{st ? st.full_name : `HS #${att.student_id}`}</strong>
+                              </td>
+                              <td>{grp ? `Tổ ${grp}` : '—'}</td>
+                              <td>{att.session_label || 'Buổi sáng'}</td>
+                              <td>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '4px 10px',
+                                    borderRadius: '999px',
+                                    fontWeight: 700,
+                                    fontSize: '13px',
+                                    background: isPermitted ? '#e0f2fe' : '#fee2e2',
+                                    color: isPermitted ? '#0369a1' : '#b91c1c',
+                                  }}
+                                >
+                                  {isPermitted ? 'P – Vắng có phép' : 'K – Vắng không phép'}
+                                </span>
+                              </td>
+                              <td>{getProfileLabel(att.recorded_by)}</td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="danger-link"
+                                  onClick={() => handleDeleteAttendanceLog(att)}
+                                >
+                                  Xóa
+                                </button>
+                              </td>
+                            </tr>
+                          )
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    padding: '12px 14px',
+                    marginBottom: '14px',
+                  }}
+                >
+                  <div className="filter-bar" style={{ margin: 0 }}>
+                    <button
+                      type="button"
+                      className={attSummaryRange === 'THIS_WEEK' ? 'filter-btn active' : 'filter-btn'}
+                      onClick={() => handleSelectAttSummaryPreset('THIS_WEEK')}
+                    >
+                      Tuần này
+                    </button>
+                    <button
+                      type="button"
+                      className={attSummaryRange === 'THIS_MONTH' ? 'filter-btn active' : 'filter-btn'}
+                      onClick={() => handleSelectAttSummaryPreset('THIS_MONTH')}
+                    >
+                      Tháng này
+                    </button>
+                    <button
+                      type="button"
+                      className={attSummaryRange === 'ALL' ? 'filter-btn active' : 'filter-btn'}
+                      onClick={() => handleSelectAttSummaryPreset('ALL')}
+                    >
+                      Tất cả
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontSize: '14px', fontWeight: 600, color: '#334155' }}>
+                      Từ ngày:
+                    </label>
+                    <input
+                      type="date"
+                      value={attStartDate}
+                      onChange={(e) => {
+                        setAttStartDate(e.target.value)
+                        setAttSummaryRange('CUSTOM')
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                      }}
+                    />
+                    <label style={{ fontSize: '14px', fontWeight: 600, color: '#334155' }}>
+                      Đến ngày:
+                    </label>
+                    <input
+                      type="date"
+                      value={attEndDate}
+                      onChange={(e) => {
+                        setAttEndDate(e.target.value)
+                        setAttSummaryRange('CUSTOM')
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                      }}
+                    />
+                    <select
+                      value={attFilterGroup}
+                      onChange={(e) => setAttFilterGroup(e.target.value)}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                      }}
+                    >
+                      <option value="ALL">Tất cả các tổ</option>
+                      {Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => (
+                        <option key={num} value={String(num)}>
+                          Tổ {num}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: '14px', color: '#475569', marginBottom: '12px' }}>
+                  📌 Kỳ tổng hợp: <strong>{attSummaryLabel}</strong> · Tổng vắng:{' '}
+                  <strong>{summaryTotalP + summaryTotalK}</strong> lượt (
+                  <strong style={{ color: '#0369a1' }}>P: {summaryTotalP}</strong> ·{' '}
+                  <strong style={{ color: '#b91c1c' }}>K: {summaryTotalK}</strong>)
+                </div>
+
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '56px' }}>STT</th>
+                        <th>Họ và tên</th>
+                        <th style={{ width: '85px' }}>Tổ</th>
+                        <th style={{ width: '115px' }}>Vắng phép (P)</th>
+                        <th style={{ width: '135px' }}>Vắng không phép (K)</th>
+                        <th style={{ width: '105px' }}>Tổng vắng</th>
+                        <th>Chi tiết ngày &amp; buổi vắng</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {studentAttendanceSummary.map((item, idx) => (
+                        <tr
+                          key={item.id}
+                          style={item.kCount > 0 ? { background: '#fef2f2' } : undefined}
+                        >
+                          <td>{idx + 1}</td>
+                          <td><strong>{item.full_name}</strong></td>
+                          <td>Tổ {item.group_number}</td>
+                          <td>
+                            <strong style={{ color: item.pCount > 0 ? '#0369a1' : '#64748b' }}>
+                              {item.pCount}
+                            </strong>
+                          </td>
+                          <td>
+                            <strong style={{ color: item.kCount > 0 ? '#b91c1c' : '#64748b' }}>
+                              {item.kCount}
+                            </strong>
+                          </td>
+                          <td>
+                            <strong>{item.totalAbsent}</strong>
+                          </td>
+                          <td style={{ fontSize: '13px', color: '#334155' }}>{item.detailText}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         </>
       )}
@@ -3428,7 +3773,7 @@ export default function TeacherDashboard({
         </>
       )}
 
-      {/* TỔNG HỢP THI ĐUA, BỘ LỌC TỪ NGÀY -> ĐẾN NGÀY, XUẤT EXCEL & NHẬT KÝ SỬA/XÓA */}
+      {/* TỔNG HỢP THI ĐUA, CẢNH BÁO CẦN LƯU Ý, BỘ LỌC TỪ NGÀY -> ĐẾN NGÀY, XUẤT EXCEL & NHẬT KÝ SỬA/XÓA */}
       {activeTab === 'ranking' && activeClass && (
         <>
           <div className="panel" style={{ marginBottom: '24px' }}>
@@ -3442,7 +3787,7 @@ export default function TeacherDashboard({
                 onClick={handleExportRankingExcel}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                📥 Xuất báo cáo Excel
+                📥 Xuất báo cáo Excel (4 sheet)
               </button>
             </div>
 
@@ -3585,6 +3930,53 @@ export default function TeacherDashboard({
             </div>
           </div>
 
+          {/* CẢNH BÁO NHANH HỌC SINH CẦN LƯU Ý (VẮNG K HOẶC ĐIỂM TRỪ) */}
+          {watchlistStudents.length > 0 && (
+            <div
+              className="panel"
+              style={{ marginBottom: '24px', borderLeft: '4px solid #dc2626' }}
+            >
+              <h3 style={{ margin: '0 0 6px', color: '#991b1b' }}>
+                ⚠️ Học sinh cần lưu ý ({watchlistStudents.length} HS – {activeTimeLabel})
+              </h3>
+              <p className="subtitle" style={{ margin: '0 0 12px' }}>
+                Tự động tổng hợp các em có vắng không phép (<strong>K</strong>) hoặc điểm trừ trong khoảng thời gian đang chọn để Thầy/Cô tiện nhắc nhở.
+              </p>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>STT</th>
+                      <th>Họ và tên</th>
+                      <th>Tổ</th>
+                      <th>Vắng không phép (K)</th>
+                      <th>Vắng có phép (P)</th>
+                      <th>Điểm trừ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {watchlistStudents.map((item, idx) => (
+                      <tr key={item.id}>
+                        <td>{idx + 1}</td>
+                        <td><strong>{item.full_name}</strong></td>
+                        <td>Tổ {item.group_number}</td>
+                        <td>
+                          <strong style={{ color: item.kCount > 0 ? '#b91c1c' : '#64748b' }}>
+                            {item.kCount}
+                          </strong>
+                        </td>
+                        <td>{item.pCount}</td>
+                        <td>
+                          <span className="point-minus">{item.minus}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div className="panel" style={{ marginBottom: '24px' }}>
             <h3>🌟 Bảng điểm cá nhân học sinh ({studentScores.length} HS)</h3>
             <div className="table-wrap">
@@ -3598,6 +3990,7 @@ export default function TeacherDashboard({
                     <th>Điểm cộng</th>
                     <th>Điểm trừ</th>
                     <th>Tổng điểm</th>
+                    <th>Vắng P / K</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3613,6 +4006,16 @@ export default function TeacherDashboard({
                         <strong className={st.total >= 0 ? 'point-plus' : 'point-minus'}>
                           {st.total > 0 ? `+${st.total}` : st.total}
                         </strong>
+                      </td>
+                      <td>
+                        {st.pCount === 0 && st.kCount === 0 ? (
+                          <span style={{ color: '#64748b' }}>—</span>
+                        ) : (
+                          <span>
+                            <strong style={{ color: '#0369a1' }}>P:{st.pCount}</strong> ·{' '}
+                            <strong style={{ color: '#b91c1c' }}>K:{st.kCount}</strong>
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
