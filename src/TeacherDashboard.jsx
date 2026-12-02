@@ -193,6 +193,10 @@ export default function TeacherDashboard({
   const [customEndDate, setCustomEndDate] = useState(() => getCurrentWeekRange().end)
   const [logGroupFilter, setLogGroupFilter] = useState('ALL')
 
+  // Phiếu nhận xét gửi phụ huynh
+  const [selectedParentStudentId, setSelectedParentStudentId] = useState('')
+  const [parentExtraNote, setParentExtraNote] = useState('')
+
   // Trạng thái Giáo viên sửa lượt chấm điểm
   const editLogFormRef = useRef(null)
   const [editingLogId, setEditingLogId] = useState(null)
@@ -210,6 +214,12 @@ export default function TeacherDashboard({
   useEffect(() => {
     loadInitialData()
   }, [])
+
+  useEffect(() => {
+    if (students.length > 0 && !selectedParentStudentId) {
+      setSelectedParentStudentId(String(students[0].id))
+    }
+  }, [students])
 
   async function loadInitialData(keepMessage = false) {
     setLoading(true)
@@ -289,6 +299,11 @@ export default function TeacherDashboard({
         setAttFilterGroup('ALL')
         setAttFilterSession('ALL')
         setEditingLogId(null)
+        if (stList.length > 0) {
+          setSelectedParentStudentId((prev) =>
+            stList.some((s) => String(s.id) === String(prev)) ? prev : String(stList[0].id)
+          )
+        }
 
         if (stList.length > 0) {
           const studentIds = stList.map((s) => s.id)
@@ -1689,7 +1704,7 @@ export default function TeacherDashboard({
     return true
   })
 
-  // Điểm danh trong đúng phạm vi thời gian của tab Thi đua (để đưa vào sheet ChuyenCan_PK)
+  // Điểm danh trong đúng phạm vi thời gian của tab Thi đua (để đưa vào sheet ChuyenCan_PK & phiếu phụ huynh)
   const rankingPeriodAttendance = attendanceLogs.filter((a) => {
     const d = a.attendance_date
     if (!d) return false
@@ -1757,6 +1772,45 @@ export default function TeacherDashboard({
       }
     })
     .sort((a, b) => b.total - a.total || a.full_name.localeCompare(b.full_name))
+
+  // Dữ liệu phiếu nhận xét gửi phụ huynh cho học sinh đang chọn
+  const selectedParentStudent =
+    students.find((s) => String(s.id) === String(selectedParentStudentId)) || students[0] || null
+  const parentScoreRow = selectedParentStudent
+    ? studentScores.find((s) => s.id === selectedParentStudent.id)
+    : null
+  const parentAbsentList = selectedParentStudent
+    ? rankingPeriodAttendance.filter((a) => a.student_id === selectedParentStudent.id)
+    : []
+
+  const parentMessageText = selectedParentStudent
+    ? [
+        `THÔNG BÁO RÈN LUYỆN & CHUYÊN CẦN – LỚP ${currentClassName} (${currentSchoolYear})`,
+        `Phạm vi: ${activeTimeLabel}`,
+        `Học sinh: ${selectedParentStudent.full_name} (Tổ ${selectedParentStudent.group_number})`,
+        `• Chuyên cần: Vắng có phép (P): ${parentScoreRow?.pCount || 0} lượt | Vắng không phép (K): ${parentScoreRow?.kCount || 0} lượt${
+          parentAbsentList.length > 0
+            ? ` (${parentAbsentList
+                .map((r) => `${formatVNDate(r.attendance_date)} - ${r.session_label || 'Buổi sáng'}: ${r.status}`)
+                .join('; ')})`
+            : ''
+        }`,
+        `• Điểm rèn luyện: Cộng ${parentScoreRow?.plus || 0}đ | Trừ ${parentScoreRow?.minus || 0}đ | Tổng: ${
+          (parentScoreRow?.total || 0) > 0 ? `+${parentScoreRow?.total}` : parentScoreRow?.total || 0
+        }đ`,
+        ...(parentExtraNote.trim() ? [`• Lời nhắn từ GVCN: ${parentExtraNote.trim()}`] : []),
+      ].join('\n')
+    : ''
+
+  async function handleCopyParentMessage() {
+    if (!parentMessageText) return
+    try {
+      await navigator.clipboard.writeText(parentMessageText)
+      setMessage(`Đã sao chép phiếu thông báo của "${selectedParentStudent.full_name}" để gửi phụ huynh!`)
+    } catch {
+      setMessage('Không sao chép tự động được, bạn hãy bôi đen và nhấn Ctrl + C ở khung nhận xét.')
+    }
+  }
 
   // Danh sách học sinh cần giáo viên lưu ý trong kỳ đang chọn (có vắng K hoặc điểm trừ)
   const watchlistStudents = students
@@ -2269,7 +2323,6 @@ export default function TeacherDashboard({
               </div>
             </div>
 
-            {/* Chuyển chế độ: Xem theo từng ngày / Tổng hợp cộng dồn theo kỳ */}
             <div className="filter-bar" style={{ marginBottom: '14px' }}>
               <button
                 type="button"
@@ -3773,7 +3826,7 @@ export default function TeacherDashboard({
         </>
       )}
 
-      {/* TỔNG HỢP THI ĐUA, CẢNH BÁO CẦN LƯU Ý, BỘ LỌC TỪ NGÀY -> ĐẾN NGÀY, XUẤT EXCEL & NHẬT KÝ SỬA/XÓA */}
+      {/* TỔNG HỢP THI ĐUA, CẢNH BÁO CẦN LƯU Ý, PHIẾU PHỤ HUYNH, BỘ LỌC NGÀY, XUẤT EXCEL & NHẬT KÝ */}
       {activeTab === 'ranking' && activeClass && (
         <>
           <div className="panel" style={{ marginBottom: '24px' }}>
@@ -3974,6 +4027,53 @@ export default function TeacherDashboard({
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* PHIẾU NHẬN XÉT & TỔNG HỢP GỬI PHỤ HUYNH */}
+          {students.length > 0 && (
+            <div
+              className="panel"
+              style={{ marginBottom: '24px', borderLeft: '4px solid #0284c7' }}
+            >
+              <div className="sub-nav" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
+                <h3 style={{ margin: 0 }}>✉️ Phiếu tổng hợp gửi phụ huynh ({activeTimeLabel})</h3>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={handleCopyParentMessage}
+                >
+                  📋 Sao chép gửi phụ huynh
+                </button>
+              </div>
+
+              <div className="inline-form" style={{ marginBottom: '12px' }}>
+                <select
+                  value={selectedParentStudentId}
+                  onChange={(e) => setSelectedParentStudentId(e.target.value)}
+                >
+                  {students.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.full_name} (Tổ {st.group_number})
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  placeholder="Lời nhắn thêm của GVCN (không bắt buộc)"
+                  value={parentExtraNote}
+                  onChange={(e) => setParentExtraNote(e.target.value)}
+                />
+              </div>
+
+              <textarea
+                rows={5}
+                readOnly
+                value={parentMessageText}
+                className="bulk-textarea"
+                style={{ background: '#f8fafc', fontSize: '13.5px' }}
+              />
             </div>
           )}
 

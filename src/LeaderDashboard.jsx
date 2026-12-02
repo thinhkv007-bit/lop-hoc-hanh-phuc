@@ -3,6 +3,13 @@ import { supabase } from './supabaseClient'
 
 const SESSION_OPTIONS = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5']
 
+function getLocalDateYMD(offsetDays = 0) {
+  const now = new Date()
+  now.setDate(now.getDate() + offsetDays)
+  const tzOffsetMs = now.getTimezoneOffset() * 60000
+  return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 10)
+}
+
 export default function LeaderDashboard({ currentUser }) {
   const [assignedGroup, setAssignedGroup] = useState(null)
   const [assignedClassId, setAssignedClassId] = useState(null)
@@ -18,22 +25,14 @@ export default function LeaderDashboard({ currentUser }) {
   const [selectedStudentId, setSelectedStudentId] = useState('')
   const [selectedCriterionId, setSelectedCriterionId] = useState('')
   const [quantity, setQuantity] = useState(1)
-  const [scoreDate, setScoreDate] = useState(() => {
-    const now = new Date()
-    const offset = now.getTimezoneOffset() * 60000
-    return new Date(now.getTime() - offset).toISOString().slice(0, 10)
-  })
+  const [scoreDate, setScoreDate] = useState(() => getLocalDateYMD(0))
   const [isSaving, setIsSaving] = useState(false)
 
   // Trạng thái đang sửa lượt chấm
   const [editingLogId, setEditingLogId] = useState(null)
 
   // Điểm danh vắng mặt: map { [studentId]: 'P' | 'K' } (không có = có mặt)
-  const [attendanceDate, setAttendanceDate] = useState(() => {
-    const now = new Date()
-    const offset = now.getTimezoneOffset() * 60000
-    return new Date(now.getTime() - offset).toISOString().slice(0, 10)
-  })
+  const [attendanceDate, setAttendanceDate] = useState(() => getLocalDateYMD(0))
   const [sessionLabel, setSessionLabel] = useState('Buổi sáng')
   const [absentMap, setAbsentMap] = useState({})
   const [loadingAttendance, setLoadingAttendance] = useState(false)
@@ -98,7 +97,6 @@ export default function LeaderDashboard({ currentUser }) {
     setAbsentMap((prev) => {
       const next = { ...prev }
       if (next[key] === statusCode) {
-        // Bấm lại đúng nút đang chọn -> bỏ vắng (trở về có mặt)
         delete next[key]
       } else {
         next[key] = statusCode
@@ -107,7 +105,7 @@ export default function LeaderDashboard({ currentUser }) {
     })
   }
 
-  async function handleSaveAttendance() {
+  async function persistAttendanceMap(targetAbsentMap) {
     if (!assignedGroup || students.length === 0) return
     setIsSavingAttendance(true)
     setMessage('')
@@ -115,7 +113,6 @@ export default function LeaderDashboard({ currentUser }) {
     try {
       const studentIds = students.map((s) => s.id)
 
-      // Xóa toàn bộ bản ghi vắng cũ của tổ trong ngày + buổi này để đồng bộ đúng những em đang chọn P/K
       const { error: delErr } = await supabase
         .from('student_attendance_logs')
         .delete()
@@ -127,14 +124,14 @@ export default function LeaderDashboard({ currentUser }) {
       if (delErr) throw delErr
 
       const rowsToInsert = students
-        .filter((st) => absentMap[String(st.id)] === 'P' || absentMap[String(st.id)] === 'K')
+        .filter((st) => targetAbsentMap[String(st.id)] === 'P' || targetAbsentMap[String(st.id)] === 'K')
         .map((st) => ({
           class_id: assignedClassId,
           group_number: assignedGroup,
           student_id: st.id,
           attendance_date: attendanceDate,
           session_label: sessionLabel,
-          status: absentMap[String(st.id)],
+          status: targetAbsentMap[String(st.id)],
           recorded_by: currentUser.id,
           updated_at: new Date().toISOString(),
         }))
@@ -149,14 +146,29 @@ export default function LeaderDashboard({ currentUser }) {
 
       const pCount = rowsToInsert.filter((r) => r.status === 'P').length
       const kCount = rowsToInsert.filter((r) => r.status === 'K').length
-      setMessage(
-        `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
-      )
+      if (rowsToInsert.length === 0) {
+        setMessage(
+          `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}).`
+        )
+      } else {
+        setMessage(
+          `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
+        )
+      }
     } catch (err) {
       setMessage('Không lưu được điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsSavingAttendance(false)
     }
+  }
+
+  async function handleSaveAttendance() {
+    await persistAttendanceMap(absentMap)
+  }
+
+  async function handleMarkAllPresent() {
+    setAbsentMap({})
+    await persistAttendanceMap({})
   }
 
   async function fetchLogsByDate(targetDate, showNotify = false) {
@@ -388,6 +400,8 @@ export default function LeaderDashboard({ currentUser }) {
     return <div className="loading-box">Đang tải dữ liệu phân công...</div>
   }
 
+  const todayYMD = getLocalDateYMD(0)
+  const yesterdayYMD = getLocalDateYMD(-1)
   const absentPCount = Object.values(absentMap).filter((v) => v === 'P').length
   const absentKCount = Object.values(absentMap).filter((v) => v === 'K').length
 
@@ -404,11 +418,57 @@ export default function LeaderDashboard({ currentUser }) {
         <>
           {/* Khung nhập / sửa điểm */}
           <div className="panel" style={{ marginBottom: '24px' }}>
-            <h3>
-              {editingLogId
-                ? `✏️ Đang sửa lượt chấm điểm – Tổ ${assignedGroup}`
-                : `📝 Ghi nhận điểm rèn luyện – Tổ ${assignedGroup}`}
-            </h3>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                marginBottom: '10px',
+              }}
+            >
+              <h3 style={{ margin: 0 }}>
+                {editingLogId
+                  ? `✏️ Đang sửa lượt chấm điểm – Tổ ${assignedGroup}`
+                  : `📝 Ghi nhận điểm rèn luyện – Tổ ${assignedGroup}`}
+              </h3>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setScoreDate(yesterdayYMD)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: scoreDate === yesterdayYMD ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                    background: scoreDate === yesterdayYMD ? '#e0f2fe' : '#f8fafc',
+                    color: scoreDate === yesterdayYMD ? '#0369a1' : '#334155',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hôm qua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScoreDate(todayYMD)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: scoreDate === todayYMD ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                    background: scoreDate === todayYMD ? '#e0f2fe' : '#f8fafc',
+                    color: scoreDate === todayYMD ? '#0369a1' : '#334155',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hôm nay
+                </button>
+              </div>
+            </div>
 
             {students.length === 0 ? (
               <p className="subtitle">Tổ {assignedGroup} hiện chưa có học sinh nào trong danh sách.</p>
@@ -518,7 +578,39 @@ export default function LeaderDashboard({ currentUser }) {
                 </p>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setAttendanceDate(yesterdayYMD)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: attendanceDate === yesterdayYMD ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                    background: attendanceDate === yesterdayYMD ? '#e0f2fe' : '#f8fafc',
+                    color: attendanceDate === yesterdayYMD ? '#0369a1' : '#334155',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hôm qua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttendanceDate(todayYMD)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: attendanceDate === todayYMD ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                    background: attendanceDate === todayYMD ? '#e0f2fe' : '#f8fafc',
+                    color: attendanceDate === todayYMD ? '#0369a1' : '#334155',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hôm nay
+                </button>
                 <input
                   type="date"
                   value={attendanceDate}
@@ -534,6 +626,24 @@ export default function LeaderDashboard({ currentUser }) {
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={handleMarkAllPresent}
+                  disabled={isSavingAttendance || loadingAttendance || students.length === 0}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid #16a34a',
+                    background: '#dcfce7',
+                    color: '#15803d',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title="Xác nhận toàn tổ có mặt đầy đủ trong buổi này và lưu"
+                >
+                  ✓ Đủ mặt buổi này
+                </button>
                 <button
                   type="button"
                   className="primary-btn"
