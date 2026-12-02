@@ -10,6 +10,10 @@ function getLocalDateYMD(offsetDays = 0) {
   return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 10)
 }
 
+function getFullAttendanceStorageKey(userId, dateStr, sessionStr) {
+  return `lhhp_full_att_${userId}_${dateStr}_${sessionStr}`
+}
+
 export default function LeaderDashboard({ currentUser }) {
   const [assignedGroup, setAssignedGroup] = useState(null)
   const [assignedClassId, setAssignedClassId] = useState(null)
@@ -88,8 +92,12 @@ export default function LeaderDashboard({ currentUser }) {
           nextMap[String(row.student_id)] = row.status
         }
       })
+
       setAbsentMap(nextMap)
-      setHasConfirmedFull(Object.keys(nextMap).length === 0 && (data || []).length > 0)
+
+      const storageKey = getFullAttendanceStorageKey(currentUser.id, targetDate, targetSession)
+      const savedFull = Object.keys(nextMap).length === 0 && window.localStorage.getItem(storageKey) === '1'
+      setHasConfirmedFull(savedFull)
     } catch (err) {
       setMessage('Lỗi tải điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -106,6 +114,7 @@ export default function LeaderDashboard({ currentUser }) {
     }
     const key = String(studentId)
     setHasConfirmedFull(false)
+    window.localStorage.removeItem(getFullAttendanceStorageKey(currentUser.id, attendanceDate, sessionLabel))
     setAbsentMap((prev) => {
       const next = { ...prev }
       if (next[key] === statusCode) {
@@ -155,29 +164,6 @@ export default function LeaderDashboard({ currentUser }) {
           updated_at: new Date().toISOString(),
         }))
 
-      if (rowsToInsert.length === 0 && markFullWhenEmpty && students[0]) {
-        const { error: fullErr } = await supabase
-          .from('student_attendance_logs')
-          .insert([
-            {
-              class_id: assignedClassId,
-              group_number: assignedGroup,
-              student_id: students[0].id,
-              attendance_date: attendanceDate,
-              session_label: sessionLabel,
-              status: 'P',
-              recorded_by: currentUser.id,
-              updated_at: new Date().toISOString(),
-            },
-          ])
-        if (fullErr) throw fullErr
-        setHasConfirmedFull(true)
-        setMessage(
-          `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}) và báo cáo lên Giáo viên.`
-        )
-        return
-      }
-
       if (rowsToInsert.length > 0) {
         const { error: insErr } = await supabase
           .from('student_attendance_logs')
@@ -186,6 +172,17 @@ export default function LeaderDashboard({ currentUser }) {
         if (insErr) throw insErr
       }
 
+      const storageKey = getFullAttendanceStorageKey(currentUser.id, attendanceDate, sessionLabel)
+      if (rowsToInsert.length === 0 && markFullWhenEmpty) {
+        window.localStorage.setItem(storageKey, '1')
+        setHasConfirmedFull(true)
+        setMessage(
+          `Đã xác nhận đủ mặt Tổ ${assignedGroup} (${sessionLabel} – ${formatDisplayDate(attendanceDate)}).`
+        )
+        return
+      }
+
+      window.localStorage.removeItem(storageKey)
       setHasConfirmedFull(false)
       const pCount = rowsToInsert.filter((r) => r.status === 'P').length
       const kCount = rowsToInsert.filter((r) => r.status === 'K').length
@@ -657,7 +654,7 @@ export default function LeaderDashboard({ currentUser }) {
                   📋 Điểm danh vắng mặt – Tổ {assignedGroup}
                 </h3>
                 <p className="subtitle" style={{ margin: '4px 0 0 0' }}>
-                  Chỉ chọn khi học sinh vắng: <strong>P</strong> = Vắng có phép, <strong>K</strong> = Vắng không phép (nếu cả tổ đi học đủ, bấm <strong>✓ Đủ mặt buổi này</strong> để báo cáo GVCN).
+                  Chỉ chọn khi học sinh vắng: <strong>P</strong> = Vắng có phép, <strong>K</strong> = Vắng không phép (nếu cả tổ đi học đủ, bấm <strong>✓ Đủ mặt buổi này</strong>).
                 </p>
               </div>
 
@@ -754,7 +751,7 @@ export default function LeaderDashboard({ currentUser }) {
                     fontWeight: 700,
                   }}
                 >
-                  ✓ Đã xác nhận đủ mặt lên GVCN
+                  ✓ Đã xác nhận đủ mặt
                 </span>
               )}
             </div>
