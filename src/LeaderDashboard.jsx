@@ -8,14 +8,18 @@ export default function LeaderDashboard({ currentUser }) {
   const [criteria, setCriteria] = useState([])
   const [logs, setLogs] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadingLogs, setLoadingLogs] = useState(false)
   const [message, setMessage] = useState('')
 
   // Form chấm điểm
   const [selectedStudentId, setSelectedStudentId] = useState('')
   const [selectedCriterionId, setSelectedCriterionId] = useState('')
   const [quantity, setQuantity] = useState(1)
-  const [scoreDate, setScoreDate] = useState(new Date().toISOString().slice(0, 10))
-  const [note, setNote] = useState('')
+  const [scoreDate, setScoreDate] = useState(() => {
+    const now = new Date()
+    const offset = now.getTimezoneOffset() * 60000
+    return new Date(now.getTime() - offset).toISOString().slice(0, 10)
+  })
   const [isSaving, setIsSaving] = useState(false)
 
   // Trạng thái đang sửa lượt chấm
@@ -24,6 +28,40 @@ export default function LeaderDashboard({ currentUser }) {
   useEffect(() => {
     loadLeaderData()
   }, [currentUser.id])
+
+  // Tự động tải lại danh sách điểm mỗi khi đổi ngày chọn (trừ lúc đang mở form sửa)
+  useEffect(() => {
+    if (assignedGroup && scoreDate && !editingLogId) {
+      fetchLogsByDate(scoreDate)
+    }
+  }, [scoreDate, assignedGroup])
+
+  async function fetchLogsByDate(targetDate, showNotify = false) {
+    if (!targetDate) return
+    setLoadingLogs(true)
+    try {
+      const { data: logData, error: logErr } = await supabase
+        .from('student_score_logs')
+        .select('*')
+        .eq('graded_by', currentUser.id)
+        .eq('score_date', targetDate)
+        .order('created_at', { ascending: false })
+
+      if (logErr) throw logErr
+      setLogs(logData || [])
+      if (showNotify) {
+        setMessage(
+          logData && logData.length > 0
+            ? `Đã tải ${logData.length} lượt chấm điểm của ngày ${formatDisplayDate(targetDate)}.`
+            : `Ngày ${formatDisplayDate(targetDate)} chưa có dữ liệu chấm điểm.`
+        )
+      }
+    } catch (err) {
+      setMessage('Lỗi tải dữ liệu ngày: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setLoadingLogs(false)
+    }
+  }
 
   async function loadLeaderData() {
     setLoading(true)
@@ -81,20 +119,19 @@ export default function LeaderDashboard({ currentUser }) {
         setSelectedCriterionId(String(criteriaData[0].id))
       }
 
-      const { data: logData, error: logErr } = await supabase
-        .from('student_score_logs')
-        .select('*')
-        .eq('graded_by', currentUser.id)
-        .order('created_at', { ascending: false })
-        .limit(20)
-
-      if (logErr) throw logErr
-      setLogs(logData || [])
+      await fetchLogsByDate(scoreDate)
     } catch (err) {
       setMessage('Lỗi tải dữ liệu: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setLoading(false)
     }
+  }
+
+  function formatDisplayDate(isoDate) {
+    if (!isoDate) return ''
+    const parts = isoDate.split('-')
+    if (parts.length !== 3) return isoDate
+    return `${parts[2]}/${parts[1]}/${parts[0]}`
   }
 
   function handleStartEdit(log) {
@@ -103,7 +140,6 @@ export default function LeaderDashboard({ currentUser }) {
     setSelectedCriterionId(String(log.criterion_id))
     setQuantity(log.quantity)
     setScoreDate(log.score_date)
-    setNote(log.note || '')
     setMessage('Đang chỉnh sửa lượt chấm điểm. Hãy sửa thông tin bên trên rồi bấm "Cập nhật".')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -111,14 +147,15 @@ export default function LeaderDashboard({ currentUser }) {
   function handleCancelEdit() {
     setEditingLogId(null)
     setQuantity(1)
-    setNote('')
-    setScoreDate(new Date().toISOString().slice(0, 10))
     setMessage('')
+    fetchLogsByDate(scoreDate)
   }
 
   async function handleDeleteLog(log) {
     const stName = getStudentName(log.student_id)
-    const ok = window.confirm(`Bạn có chắc muốn xóa lượt chấm điểm của "${stName}" ngày ${log.score_date} không?`)
+    const ok = window.confirm(
+      `Bạn có chắc muốn xóa lượt chấm điểm của "${stName}" ngày ${formatDisplayDate(log.score_date)} không?`
+    )
     if (!ok) return
 
     setMessage('')
@@ -158,7 +195,7 @@ export default function LeaderDashboard({ currentUser }) {
     try {
       if (editingLogId) {
         // Cập nhật lượt chấm đang sửa
-        const { data, error } = await supabase
+        const { error } = await supabase
           .from('student_score_logs')
           .update({
             student_id: Number(selectedStudentId),
@@ -166,25 +203,21 @@ export default function LeaderDashboard({ currentUser }) {
             score_date: scoreDate,
             quantity: qty,
             points_per_unit: criterion.points,
-            note: note.trim() || null,
           })
           .eq('id', editingLogId)
           .eq('graded_by', currentUser.id)
-          .select()
-          .single()
 
         if (error) throw error
 
-        setLogs((prev) => prev.map((item) => (item.id === editingLogId ? data : item)))
         setEditingLogId(null)
         setQuantity(1)
-        setNote('')
+        await fetchLogsByDate(scoreDate)
         setMessage(
-          `Đã cập nhật thành ${totalPoints > 0 ? '+' + totalPoints : totalPoints} điểm cho "${st?.full_name || 'học sinh'}".`
+          `Đã cập nhật thành ${totalPoints > 0 ? '+' + totalPoints : totalPoints} điểm cho "${st?.full_name || 'học sinh'}" (ngày ${formatDisplayDate(scoreDate)}).`
         )
       } else {
         // Thêm lượt chấm mới
-        const { data, error } = await supabase
+        const { error } = await supabase
           .from('student_score_logs')
           .insert([
             {
@@ -194,21 +227,18 @@ export default function LeaderDashboard({ currentUser }) {
               quantity: qty,
               points_per_unit: criterion.points,
               graded_by: currentUser.id,
-              note: note.trim() || null,
+              note: null,
               created_at: new Date().toISOString(),
               request_id: crypto.randomUUID(),
             },
           ])
-          .select()
-          .single()
 
         if (error) throw error
 
-        setLogs((prev) => [data, ...prev])
         setQuantity(1)
-        setNote('')
+        await fetchLogsByDate(scoreDate)
         setMessage(
-          `Đã ghi nhận ${totalPoints > 0 ? '+' + totalPoints : totalPoints} điểm cho "${st?.full_name || 'học sinh'}".`
+          `Đã ghi nhận ${totalPoints > 0 ? '+' + totalPoints : totalPoints} điểm cho "${st?.full_name || 'học sinh'}" (ngày ${formatDisplayDate(scoreDate)}).`
         )
       }
     } catch (err) {
@@ -296,12 +326,24 @@ export default function LeaderDashboard({ currentUser }) {
                   required
                 />
 
-                <input
-                  type="text"
-                  placeholder="Ghi chú (không bắt buộc)"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
+                <button
+                  type="button"
+                  onClick={() => fetchLogsByDate(scoreDate, true)}
+                  disabled={loadingLogs}
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #0284c7',
+                    background: '#e0f2fe',
+                    color: '#0369a1',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title="Tải danh sách điểm đã chấm trong ngày đang chọn"
+                >
+                  {loadingLogs ? 'Đang tải...' : '🔄 Tải dữ liệu ngày'}
+                </button>
 
                 <button type="submit" className="primary-btn" disabled={isSaving}>
                   {isSaving ? 'Đang lưu...' : editingLogId ? 'Cập nhật' : 'Lưu điểm'}
@@ -326,9 +368,11 @@ export default function LeaderDashboard({ currentUser }) {
             )}
           </div>
 
-          {/* Lịch sử đã chấm */}
+          {/* Lịch sử đã chấm theo ngày đang chọn */}
           <div className="panel">
-            <h3>📊 Lịch sử chấm điểm gần đây ({logs.length})</h3>
+            <h3>
+              📊 Kết quả chấm điểm ngày {formatDisplayDate(scoreDate)} ({logs.length})
+            </h3>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -338,21 +382,26 @@ export default function LeaderDashboard({ currentUser }) {
                     <th>Tiêu chí</th>
                     <th>SL</th>
                     <th>Tổng điểm</th>
-                    <th>Ghi chú</th>
                     <th>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.length === 0 ? (
+                  {loadingLogs ? (
                     <tr>
-                      <td colSpan="7" className="empty-cell">
-                        Chưa có lượt chấm điểm nào.
+                      <td colSpan="6" className="empty-cell">
+                        Đang tải dữ liệu ngày {formatDisplayDate(scoreDate)}...
+                      </td>
+                    </tr>
+                  ) : logs.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" className="empty-cell">
+                        Chưa có lượt chấm điểm nào trong ngày {formatDisplayDate(scoreDate)}.
                       </td>
                     </tr>
                   ) : (
                     logs.map((log) => (
                       <tr key={log.id}>
-                        <td>{log.score_date}</td>
+                        <td>{formatDisplayDate(log.score_date)}</td>
                         <td><strong>{getStudentName(log.student_id)}</strong></td>
                         <td>{getCriterionName(log.criterion_id)}</td>
                         <td>{log.quantity}</td>
@@ -361,7 +410,6 @@ export default function LeaderDashboard({ currentUser }) {
                             {log.total_points > 0 ? `+${log.total_points}` : log.total_points}
                           </span>
                         </td>
-                        <td>{log.note || '—'}</td>
                         <td>
                           <div style={{ display: 'flex', gap: '8px' }}>
                             <button
