@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 
+const SESSION_OPTIONS = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5']
+
 export default function LeaderDashboard({ currentUser }) {
   const [assignedGroup, setAssignedGroup] = useState(null)
+  const [assignedClassId, setAssignedClassId] = useState(null)
   const [className, setClassName] = useState('7/5')
   const [students, setStudents] = useState([])
   const [criteria, setCriteria] = useState([])
@@ -25,6 +28,17 @@ export default function LeaderDashboard({ currentUser }) {
   // Trạng thái đang sửa lượt chấm
   const [editingLogId, setEditingLogId] = useState(null)
 
+  // Điểm danh vắng mặt: map { [studentId]: 'P' | 'K' } (không có = có mặt)
+  const [attendanceDate, setAttendanceDate] = useState(() => {
+    const now = new Date()
+    const offset = now.getTimezoneOffset() * 60000
+    return new Date(now.getTime() - offset).toISOString().slice(0, 10)
+  })
+  const [sessionLabel, setSessionLabel] = useState('Buổi sáng')
+  const [absentMap, setAbsentMap] = useState({})
+  const [loadingAttendance, setLoadingAttendance] = useState(false)
+  const [isSavingAttendance, setIsSavingAttendance] = useState(false)
+
   useEffect(() => {
     loadLeaderData()
   }, [currentUser.id])
@@ -35,6 +49,115 @@ export default function LeaderDashboard({ currentUser }) {
       fetchLogsByDate(scoreDate)
     }
   }, [scoreDate, assignedGroup])
+
+  // Tự động tải dữ liệu điểm danh vắng mặt theo ngày và buổi học
+  useEffect(() => {
+    if (assignedGroup && attendanceDate && sessionLabel && students.length > 0) {
+      fetchAttendanceForSession(attendanceDate, sessionLabel, students)
+    } else if (assignedGroup && students.length === 0) {
+      setAbsentMap({})
+    }
+  }, [attendanceDate, sessionLabel, assignedGroup, students])
+
+  async function fetchAttendanceForSession(targetDate, targetSession, studentList = students) {
+    if (!targetDate || !targetSession) return
+    setLoadingAttendance(true)
+    try {
+      const studentIds = studentList.map((s) => s.id)
+      if (studentIds.length === 0) {
+        setAbsentMap({})
+        return
+      }
+
+      const { data, error } = await supabase
+        .from('student_attendance_logs')
+        .select('student_id, status')
+        .eq('recorded_by', currentUser.id)
+        .eq('attendance_date', targetDate)
+        .eq('session_label', targetSession)
+        .in('student_id', studentIds)
+
+      if (error) throw error
+
+      const nextMap = {}
+      ;(data || []).forEach((row) => {
+        if (row.status === 'P' || row.status === 'K') {
+          nextMap[String(row.student_id)] = row.status
+        }
+      })
+      setAbsentMap(nextMap)
+    } catch (err) {
+      setMessage('Lỗi tải điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setLoadingAttendance(false)
+    }
+  }
+
+  function toggleAbsentStatus(studentId, statusCode) {
+    const key = String(studentId)
+    setAbsentMap((prev) => {
+      const next = { ...prev }
+      if (next[key] === statusCode) {
+        // Bấm lại đúng nút đang chọn -> bỏ vắng (trở về có mặt)
+        delete next[key]
+      } else {
+        next[key] = statusCode
+      }
+      return next
+    })
+  }
+
+  async function handleSaveAttendance() {
+    if (!assignedGroup || students.length === 0) return
+    setIsSavingAttendance(true)
+    setMessage('')
+
+    try {
+      const studentIds = students.map((s) => s.id)
+
+      // Xóa toàn bộ bản ghi vắng cũ của tổ trong ngày + buổi này để đồng bộ đúng những em đang chọn P/K
+      const { error: delErr } = await supabase
+        .from('student_attendance_logs')
+        .delete()
+        .eq('recorded_by', currentUser.id)
+        .eq('attendance_date', attendanceDate)
+        .eq('session_label', sessionLabel)
+        .in('student_id', studentIds)
+
+      if (delErr) throw delErr
+
+      const rowsToInsert = students
+        .filter((st) => absentMap[String(st.id)] === 'P' || absentMap[String(st.id)] === 'K')
+        .map((st) => ({
+          class_id: assignedClassId,
+          group_number: assignedGroup,
+          student_id: st.id,
+          attendance_date: attendanceDate,
+          session_label: sessionLabel,
+          status: absentMap[String(st.id)],
+          recorded_by: currentUser.id,
+          updated_at: new Date().toISOString(),
+        }))
+
+      if (rowsToInsert.length > 0) {
+        const { error: insErr } = await supabase
+          .from('student_attendance_logs')
+          .insert(rowsToInsert)
+
+        if (insErr) throw insErr
+      }
+
+      const pCount = rowsToInsert.filter((r) => r.status === 'P').length
+      const kCount = rowsToInsert.filter((r) => r.status === 'K').length
+      setMessage(
+        `Đã lưu điểm danh ${sessionLabel} (${formatDisplayDate(attendanceDate)}): ${pCount} vắng có phép (P), ${kCount} vắng không phép (K).`
+      )
+    } catch (err) {
+      setMessage('Không lưu được điểm danh: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingAttendance(false)
+    }
+  }
 
   async function fetchLogsByDate(targetDate, showNotify = false) {
     if (!targetDate) return
@@ -85,6 +208,7 @@ export default function LeaderDashboard({ currentUser }) {
       }
 
       setAssignedGroup(assignment.assigned_group)
+      setAssignedClassId(assignment.class_id)
 
       const { data: cls } = await supabase
         .from('classes')
@@ -102,9 +226,10 @@ export default function LeaderDashboard({ currentUser }) {
         .order('full_name', { ascending: true })
 
       if (stErr) throw stErr
-      setStudents(studentData || [])
-      if (studentData && studentData.length > 0) {
-        setSelectedStudentId(String(studentData[0].id))
+      const listSt = studentData || []
+      setStudents(listSt)
+      if (listSt.length > 0) {
+        setSelectedStudentId(String(listSt[0].id))
       }
 
       const { data: criteriaData, error: crErr } = await supabase
@@ -120,6 +245,9 @@ export default function LeaderDashboard({ currentUser }) {
       }
 
       await fetchLogsByDate(scoreDate)
+      if (listSt.length > 0) {
+        await fetchAttendanceForSession(attendanceDate, sessionLabel, listSt)
+      }
     } catch (err) {
       setMessage('Lỗi tải dữ liệu: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -194,7 +322,6 @@ export default function LeaderDashboard({ currentUser }) {
 
     try {
       if (editingLogId) {
-        // Cập nhật lượt chấm đang sửa
         const { error } = await supabase
           .from('student_score_logs')
           .update({
@@ -216,7 +343,6 @@ export default function LeaderDashboard({ currentUser }) {
           `Đã cập nhật thành ${totalPoints > 0 ? '+' + totalPoints : totalPoints} điểm cho "${st?.full_name || 'học sinh'}" (ngày ${formatDisplayDate(scoreDate)}).`
         )
       } else {
-        // Thêm lượt chấm mới
         const { error } = await supabase
           .from('student_score_logs')
           .insert([
@@ -261,6 +387,9 @@ export default function LeaderDashboard({ currentUser }) {
   if (loading) {
     return <div className="loading-box">Đang tải dữ liệu phân công...</div>
   }
+
+  const absentPCount = Object.values(absentMap).filter((v) => v === 'P').length
+  const absentKCount = Object.values(absentMap).filter((v) => v === 'K').length
 
   return (
     <section className="dashboard-content">
@@ -365,6 +494,136 @@ export default function LeaderDashboard({ currentUser }) {
                   </button>
                 )}
               </form>
+            )}
+          </div>
+
+          {/* Điểm danh vắng mặt theo buổi học (chỉ ghi nhận P hoặc K) */}
+          <div className="panel" style={{ marginBottom: '24px' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                marginBottom: '12px',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0 }}>
+                  📋 Điểm danh vắng mặt – Tổ {assignedGroup}
+                </h3>
+                <p className="subtitle" style={{ margin: '4px 0 0 0' }}>
+                  Chỉ chọn khi học sinh vắng: <strong>P</strong> = Vắng có phép, <strong>K</strong> = Vắng không phép (không chọn = Có mặt).
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+                <input
+                  type="date"
+                  value={attendanceDate}
+                  onChange={(e) => setAttendanceDate(e.target.value)}
+                />
+                <select
+                  value={sessionLabel}
+                  onChange={(e) => setSessionLabel(e.target.value)}
+                >
+                  {SESSION_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={handleSaveAttendance}
+                  disabled={isSavingAttendance || loadingAttendance || students.length === 0}
+                >
+                  {isSavingAttendance ? 'Đang lưu...' : '💾 Lưu điểm danh'}
+                </button>
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '12px', fontSize: '0.95rem' }}>
+              Vắng buổi này: <strong>{absentPCount + absentKCount}</strong> em (
+              <strong style={{ color: '#0369a1' }}>P: {absentPCount}</strong> ·{' '}
+              <strong style={{ color: '#b91c1c' }}>K: {absentKCount}</strong>)
+            </div>
+
+            {students.length === 0 ? (
+              <p className="subtitle">Tổ {assignedGroup} hiện chưa có học sinh nào.</p>
+            ) : loadingAttendance ? (
+              <p className="subtitle">Đang tải dữ liệu điểm danh...</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '56px' }}>STT</th>
+                      <th>Học sinh</th>
+                      <th style={{ width: '210px' }}>Vắng mặt (chọn nếu vắng)</th>
+                      <th style={{ width: '130px' }}>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {students.map((st, idx) => {
+                      const status = absentMap[String(st.id)] || ''
+                      return (
+                        <tr key={st.id}>
+                          <td>{idx + 1}</td>
+                          <td><strong>{st.full_name}</strong></td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                              <button
+                                type="button"
+                                onClick={() => toggleAbsentStatus(st.id, 'P')}
+                                title="Vắng có phép (P)"
+                                style={{
+                                  padding: '5px 14px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #0284c7',
+                                  background: status === 'P' ? '#0284c7' : '#e0f2fe',
+                                  color: status === 'P' ? '#ffffff' : '#0369a1',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                P
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleAbsentStatus(st.id, 'K')}
+                                title="Vắng không phép (K)"
+                                style={{
+                                  padding: '5px 14px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #dc2626',
+                                  background: status === 'K' ? '#dc2626' : '#fee2e2',
+                                  color: status === 'K' ? '#ffffff' : '#b91c1c',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                K
+                              </button>
+                            </div>
+                          </td>
+                          <td>
+                            {status === 'P' ? (
+                              <strong style={{ color: '#0369a1' }}>Vắng phép (P)</strong>
+                            ) : status === 'K' ? (
+                              <strong style={{ color: '#b91c1c' }}>Vắng không phép (K)</strong>
+                            ) : (
+                              <span style={{ color: '#64748b' }}>Có mặt</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
 
