@@ -1547,18 +1547,18 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                   <button
-                    type="button" onClick={() => setCheckUpdateDate(prevSchoolDayStr)}
+                    type="button" onClick={() => { window.__lhhpAlertDate = prevSchoolDayStr; setCheckUpdatedDate(prevSchoolDayStr) }}
                     style={{ padding: '5px 10px', borderRadius: '7px', border: checkUpdateDate === prevSchoolDayStr ? '1px solid #0284c7' : '1px solid #cbd5e1', background: checkUpdateDate === prevSchoolDayStr ? '#e0f2fe' : '#ffffff', color: checkUpdateDate === prevSchoolDayStr ? '#0369a1' : '#334155', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                   >
                     Buổi trước ({formatVNDate(prevSchoolDayStr)})
                   </button>
                   <button
-                    type="button" onClick={() => setCheckUpdateDate(todayStr)}
+                    type="button" onClick={() => { window.__lhhpAlertDate = todayStr; setCheckUpdatedDate(todayStr) }}
                     style={{ padding: '5px 10px', borderRadius: '7px', border: checkUpdateDate === todayStr ? '1px solid #0284c7' : '1px solid #cbd5e1', background: checkUpdateDate === todayStr ? '#e0f2fe' : '#ffffff', color: checkUpdateDate === todayStr ? '#0369a1' : '#334155', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                   >
                     Hôm nay
                   </button>
-                  <input type="date" value={checkUpdateDate} onChange={(e) => setCheckUpdateDate(e.target.value)} style={{ padding: '5px 8px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px' }} />
+                  <input type="date" value={checkUpdateDate} onChange={(e) => { window.__lhhpAlertDate = e.target.value; setCheckUpdatedDate(e.target.value) }} style={{ padding: '5px 8px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px' }} />
                   {incompleteGroups.length > 0 && (
                     <button type="button" onClick={handleCopyMissingGroupReminder} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>
                       📋 Sao chép nhắc Zalo
