@@ -1109,13 +1109,12 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
    let activeDate = todayStr
     try {
-      if (typeof checkUpdatedDate !== 'undefined' && checkUpdatedDate) {
+      if (typeof window !== 'undefined' && window.__lhhpAlertDate) {
+        activeDate = String(window.__lhhpAlertDate)
+      } else if (typeof checkUpdatedDate !== 'undefined' && checkUpdatedDate) {
         activeDate = String(checkUpdatedDate)
       }
     } catch {}
-    if (activeDate === todayStr && typeof window !== 'undefined' && window.__lhhpAlertDate) {
-      activeDate = String(window.__lhhpAlertDate)
-    }
 
     const normalizeDateKey = (val) => {
       if (!val) return ''
@@ -1130,11 +1129,12 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
     const groupScoreCount = (Array.isArray(scoreLogs) ? scoreLogs : []).filter((l) => {
       if (!l) return false
-      const d = String(l.score_date || l.date || '').slice(0, 10)
-      if (!d || d !== targetKey) return false
+      const rawDate = l.score_date || l.date || l.log_date || l.created_at || ''
+      const logKey = normalizeDateKey(rawDate)
+      if (!logKey || logKey !== targetKey) return false
       const st = typeof getStudentInfo === 'function' ? getStudentInfo(l.student_id) : null
       const grp = st?.group_number ?? st?.group ?? l.group_number ?? l.group
-      if (grp == null || grp === '') return true
+      if (grp == null || grp === '') return false
       return Number(grp) === num
     }).length
 
