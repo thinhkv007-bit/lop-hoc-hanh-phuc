@@ -269,11 +269,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         setAssignments(assignData || [])
 
         const { data: fbData } = await supabase
-          .from('member_feedbacks')
-          .select('*')
-          .eq('class_id', classData.id)
-          .order('created_at', { ascending: false })
-        setFeedbacks(fbData || [])
+      .rpc('get_class_feedbacks_for_teacher', { p_class_id: classData.id })
+    setFeedbacks(fbData || [])
       } else {
         setStudents([])
         setScoreLogs([])
