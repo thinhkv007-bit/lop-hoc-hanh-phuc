@@ -349,12 +349,24 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
   async function handleDeleteFeedback(fb) {
     if (!window.confirm('Bạn có chắc muốn xóa ý kiến này không?')) return
-    const { error } = await supabase.from('member_feedbacks').delete().eq('id', fb.id)
-    if (!error) {
-      setFeedbacks((prev) => prev.filter((item) => item.id !== fb.id))
-      if (replyingFeedbackId === fb.id) setReplyingFeedbackId(null)
-      setMessage('Đã xóa ý kiến.')
+    setMessage('')
+    const { data, error } = await supabase.rpc('delete_class_feedback_for_teacher', {
+      p_feedback_id: Number(fb.id),
+    })
+    if (error) {
+      setMessage('Không thể xóa ý kiến: ' + error.message)
+      return
     }
+    if (!data?.ok) {
+      setMessage(data?.error || 'Không thể xóa ý kiến.')
+      return
+    }
+    setFeedbacks((prev) => prev.filter((item) => item.id !== fb.id))
+    if (replyingFeedbackId === fb.id) {
+      setReplyingFeedbackId(null)
+      setReplyDraftText('')
+    }
+    setMessage('Đã xóa ý kiến.')
   }
 
   async function handleSaveLockDate(nextLockValue = lockDateInput) {
