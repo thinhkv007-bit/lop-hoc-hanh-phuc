@@ -90,6 +90,9 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [assignments, setAssignments] = useState([])
   const [feedbacks, setFeedbacks] = useState([])
   const [feedbackFilter, setFeedbackFilter] = useState('ALL') // 'ALL' | 'UNRESOLVED' | 'RESOLVED'
+  const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
+  const [replyDraftText, setReplyDraftText] = useState('')
+  const [isSendingReply, setIsSendingReply] = useState(false)
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
@@ -269,8 +272,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         setAssignments(assignData || [])
 
         const { data: fbData } = await supabase
-      .rpc('get_class_feedbacks_for_teacher', { p_class_id: classData.id })
-    setFeedbacks(fbData || [])
+          .rpc('get_class_feedbacks_for_teacher', { p_class_id: classData.id })
+        setFeedbacks(fbData || [])
       } else {
         setStudents([])
         setScoreLogs([])
@@ -305,11 +308,51 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setMessage(nextVal ? 'Đã đánh dấu ý kiến là Đã xử lý.' : 'Đã chuyển ý kiến về Chưa xử lý.')
   }
 
+  function handleOpenReplyBox(fb) {
+    setReplyingFeedbackId(fb.id)
+    setReplyDraftText(fb.teacher_reply || '')
+    setMessage('')
+  }
+
+  function handleCancelReplyBox() {
+    setReplyingFeedbackId(null)
+    setReplyDraftText('')
+  }
+
+  async function handleSubmitFeedbackReply(e, fb) {
+    e.preventDefault()
+    const cleanReply = replyDraftText.trim()
+    if (!cleanReply) return
+    setIsSendingReply(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase.rpc('reply_member_feedback', {
+        p_feedback_id: Number(fb.id),
+        p_reply: cleanReply,
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setMessage(data?.error || 'Không gửi được phản hồi.')
+        return
+      }
+      const updatedRow = data.feedback || { ...fb, teacher_reply: cleanReply, is_resolved: true }
+      setFeedbacks((prev) => prev.map((item) => (item.id === fb.id ? updatedRow : item)))
+      setReplyingFeedbackId(null)
+      setReplyDraftText('')
+      setMessage('Đã gửi phản hồi tới Phụ huynh / Học sinh!')
+    } catch (err) {
+      setMessage('Lỗi gửi phản hồi: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSendingReply(false)
+    }
+  }
+
   async function handleDeleteFeedback(fb) {
     if (!window.confirm('Bạn có chắc muốn xóa ý kiến này không?')) return
     const { error } = await supabase.from('member_feedbacks').delete().eq('id', fb.id)
     if (!error) {
       setFeedbacks((prev) => prev.filter((item) => item.id !== fb.id))
+      if (replyingFeedbackId === fb.id) setReplyingFeedbackId(null)
       setMessage('Đã xóa ý kiến.')
     }
   }
@@ -1794,6 +1837,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {displayedFeedbacks.map((fb) => {
                 const st = getStudentInfo(fb.student_id)
+                const isReplyingThis = replyingFeedbackId === fb.id
                 return (
                   <div
                     key={fb.id}
@@ -1802,41 +1846,126 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                       border: fb.is_resolved ? '1px solid #e2e8f0' : '1px solid #7dd3fc',
                       borderRadius: '10px',
                       padding: '12px 14px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '12px',
-                      flexWrap: 'wrap',
                     }}
                   >
-                    <div style={{ fontSize: '14px', flex: 1, minWidth: '240px' }}>
-                      <div>
-                        <strong>{fb.sender_role}</strong> của <strong>{st?.full_name || `HS #${fb.student_id}`}</strong>
-                        {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · <span style={{ color: '#64748b' }}>{formatVNDate(fb.feedback_date)}</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ fontSize: '14px', flex: 1, minWidth: '240px' }}>
+                        <div>
+                          <strong>{fb.sender_role}</strong> của <strong>{st?.full_name || `HS #${fb.student_id}`}</strong>
+                          {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · <span style={{ color: '#64748b' }}>{formatVNDate(fb.feedback_date)}</span>
+                        </div>
+                        <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap' }}>{fb.message}</div>
                       </div>
-                      <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap' }}>{fb.message}</div>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReplyBox(fb)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            border: '1px solid #0284c7',
+                            background: '#e0f2fe',
+                            color: '#0369a1',
+                            cursor: 'pointer',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {fb.teacher_reply ? '✏️ Sửa trả lời' : '💬 Trả lời'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFeedbackResolved(fb)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            border: '1px solid #cbd5e1',
+                            background: fb.is_resolved ? '#dcfce7' : '#ffffff',
+                            color: fb.is_resolved ? '#15803d' : '#334155',
+                            cursor: 'pointer',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {fb.is_resolved ? '✓ Đã xử lý' : 'Đánh dấu đã xử lý'}
+                        </button>
+                        <button type="button" className="danger-link" onClick={() => handleDeleteFeedback(fb)}>
+                          Xóa
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFeedbackResolved(fb)}
+
+                    {fb.teacher_reply && !isReplyingThis && (
+                      <div
                         style={{
-                          padding: '6px 12px',
+                          marginTop: '10px',
+                          padding: '8px 12px',
                           borderRadius: '8px',
-                          border: '1px solid #cbd5e1',
-                          background: fb.is_resolved ? '#dcfce7' : '#ffffff',
-                          color: fb.is_resolved ? '#15803d' : '#0369a1',
-                          cursor: 'pointer',
-                          fontSize: '13px',
-                          fontWeight: 600,
+                          background: '#f0fdf4',
+                          borderLeft: '3px solid #16a34a',
+                          fontSize: '13.5px',
+                          color: '#14532d',
                         }}
                       >
-                        {fb.is_resolved ? '✓ Đã xử lý' : 'Đánh dấu đã xử lý'}
-                      </button>
-                      <button type="button" className="danger-link" onClick={() => handleDeleteFeedback(fb)}>
-                        Xóa
-                      </button>
-                    </div>
+                        <strong>👩‍🏫 GVCN đã phản hồi:</strong>{' '}
+                        <span style={{ whiteSpace: 'pre-wrap' }}>{fb.teacher_reply}</span>
+                      </div>
+                    )}
+
+                    {isReplyingThis && (
+                      <form
+                        onSubmit={(e) => handleSubmitFeedbackReply(e, fb)}
+                        style={{
+                          marginTop: '10px',
+                          paddingTop: '10px',
+                          borderTop: '1px dashed #cbd5e1',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                        }}
+                      >
+                        <textarea
+                          rows={2}
+                          className="bulk-textarea"
+                          placeholder={`Nhập lời phản hồi gửi phụ huynh / ${st?.full_name || 'học sinh'}...`}
+                          value={replyDraftText}
+                          onChange={(e) => setReplyDraftText(e.target.value)}
+                          required
+                        />
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                          <button
+                            type="submit"
+                            className="primary-btn"
+                            disabled={isSendingReply || !replyDraftText.trim()}
+                            style={{ padding: '7px 14px', fontSize: '13px' }}
+                          >
+                            {isSendingReply ? 'Đang gửi...' : '📤 Gửi phản hồi'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCancelReplyBox}
+                            style={{
+                              padding: '7px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              cursor: 'pointer',
+                              fontSize: '13px',
+                            }}
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
                 )
               })}

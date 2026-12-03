@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 function toLocalYMD(date = new Date()) {
@@ -42,10 +42,33 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
   const [feedbackText, setFeedbackText] = useState('')
   const [isSendingFeedback, setIsSendingFeedback] = useState(false)
   const [feedbackStatus, setFeedbackStatus] = useState('')
+  const [myFeedbacks, setMyFeedbacks] = useState([])
+  const [isLoadingFeedbacks, setIsLoadingFeedbacks] = useState(false)
 
   const student = memberData?.student || {}
   const classInfo = memberData?.classInfo || {}
   const allLogs = memberData?.logs || []
+
+  async function loadMyFeedbacks() {
+    if (!memberData?.classCode || !student?.id || !memberData?.password) return
+    setIsLoadingFeedbacks(true)
+    try {
+      const { data, error } = await supabase.rpc('get_member_feedbacks_by_student', {
+        p_class_code: memberData.classCode,
+        p_student_id: Number(student.id),
+        p_password: memberData.password,
+      })
+      if (!error) {
+        setMyFeedbacks(data || [])
+      }
+    } finally {
+      setIsLoadingFeedbacks(false)
+    }
+  }
+
+  useEffect(() => {
+    loadMyFeedbacks()
+  }, [memberData?.classCode, student?.id, memberData?.password])
 
   const todayStr = toLocalYMD()
   const weekRange = getCurrentWeekRange()
@@ -100,6 +123,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
 
       setFeedbackText('')
       setFeedbackStatus('✅ Đã gửi ý kiến tới Giáo viên chủ nhiệm!')
+      await loadMyFeedbacks()
     } catch (err) {
       setFeedbackStatus('Lỗi gửi ý kiến: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -432,7 +456,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
         </div>
       </div>
 
-      {/* Khung gửi ý kiến của Học sinh / Phụ huynh tới GVCN */}
+      {/* Khung gửi ý kiến & xem phản hồi từ GVCN */}
       <div className="panel" style={{ marginTop: '20px', borderLeft: '4px solid #0284c7' }}>
         <h3 style={{ marginTop: 0 }}>💬 Gửi ý kiến / trao đổi với Giáo viên chủ nhiệm</h3>
         <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: '#475569' }}>
@@ -488,6 +512,79 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
             </div>
           )}
         </form>
+
+        {/* Lịch sử ý kiến đã gửi & phản hồi từ GVCN */}
+        <div style={{ marginTop: '18px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+            <strong style={{ fontSize: '14px', color: '#0f172a' }}>
+              📜 Ý kiến đã gửi &amp; phản hồi của GVCN ({myFeedbacks.length})
+            </strong>
+            <button
+              type="button"
+              onClick={loadMyFeedbacks}
+              disabled={isLoadingFeedbacks}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '7px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                cursor: 'pointer',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              {isLoadingFeedbacks ? 'Đang tải...' : '🔄 Cập nhật phản hồi'}
+            </button>
+          </div>
+
+          {myFeedbacks.length === 0 ? (
+            <div style={{ fontSize: '13px', color: '#64748b' }}>
+              Chưa có ý kiến nào được gửi cho học sinh này.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {myFeedbacks.map((fb) => (
+                <div
+                  key={fb.id}
+                  style={{
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    padding: '10px 12px',
+                    fontSize: '13.5px',
+                  }}
+                >
+                  <div style={{ color: '#475569', fontSize: '12.5px', marginBottom: '4px' }}>
+                    <strong>{fb.sender_role}</strong> · <span>{formatVNDate(fb.feedback_date)}</span>
+                  </div>
+                  <div style={{ color: '#0f172a', whiteSpace: 'pre-wrap' }}>{fb.message}</div>
+
+                  {fb.teacher_reply ? (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        background: '#f0fdf4',
+                        borderLeft: '3px solid #16a34a',
+                        color: '#14532d',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '2px' }}>
+                        👩‍🏫 Phản hồi của GVCN:
+                      </div>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{fb.teacher_reply}</div>
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: '6px', fontSize: '12.5px', color: '#64748b', fontStyle: 'italic' }}>
+                      ⏳ Chờ GVCN phản hồi...
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   )
