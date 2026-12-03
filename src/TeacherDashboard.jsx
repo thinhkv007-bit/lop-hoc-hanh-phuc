@@ -1096,7 +1096,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const currentSchoolYear = activeClass?.school_year || '2026-2027'
   const currentClassCode = activeClass?.class_code || ''
   const currentLockedDate = activeClass?.locked_until_date || ''
-  
+
   const previewNewClassName = `${newClassGrade}/${String(newClassNumber).replace(/[^\d]/g, '') || '?'}`
 
   const todayStr = toLocalYMD()
@@ -1104,44 +1104,55 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const weekRange = getCurrentWeekRange()
   const monthRange = getCurrentMonthRange()
 
+  const normalizeDateKey = (val) => {
+    if (!val) return ''
+    const s = String(val).trim()
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+    const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`
+    return s.slice(0, 10)
+  }
+
+  const targetKey = normalizeDateKey(checkUpdateDate) || prevSchoolDayStr
+
   const absentOnlyLogs = attendanceLogs.filter((a) => a.status === 'P' || a.status === 'K')
- const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
-    const groupAssignments = assignments.filter((a) => Number(a.assigned_group) === num)
+  const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
+    const ownLeaderUserIds = assignments
+      .filter((a) => {
+        const st = getStudentByProfile(a.user_id)
+        return st ? Number(st.group_number) === num : Number(a.assigned_group) === num
+      })
+      .map((a) => a.user_id)
+
+    const assignedCrossGroup =
+      assignments.find((a) => ownLeaderUserIds.includes(a.user_id))?.assigned_group ?? num
+
+    const groupAssignments =
+      ownLeaderUserIds.length > 0
+        ? assignments.filter((a) => ownLeaderUserIds.includes(a.user_id))
+        : assignments.filter((a) => Number(a.assigned_group) === num)
+
     const leaderNames = groupAssignments.map((a) => getProfileLabel(a.user_id))
-   let activeDate = todayStr
-    try {
-      if (typeof window !== 'undefined' && window.__lhhpAlertDate) {
-        activeDate = String(window.__lhhpAlertDate)
-      } else if (typeof checkUpdatedDate !== 'undefined' && checkUpdatedDate) {
-        activeDate = String(checkUpdatedDate)
-      }
-    } catch {}
 
-    const normalizeDateKey = (val) => {
-      if (!val) return ''
-      const s = String(val).trim()
-      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
-      const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
-      if (m) return `${m[3]}-${m[2]}-${m[1]}`
-      return s.slice(0, 10)
-    }
-
-    const targetKey = normalizeDateKey(activeDate) || todayStr
-
-    const groupScoreCount = (Array.isArray(scoreLogs) ? scoreLogs : []).filter((l) => {
+    const groupScoreCount = scoreLogs.filter((l) => {
       if (!l) return false
-      const rawDate = l.score_date || l.date || l.log_date || l.created_at || ''
-      const logKey = normalizeDateKey(rawDate)
+      const logKey = normalizeDateKey(l.score_date || l.date || l.created_at)
       if (!logKey || logKey !== targetKey) return false
-      const st = typeof getStudentInfo === 'function' ? getStudentInfo(l.student_id) : null
-      const grp = st?.group_number ?? st?.group ?? l.group_number ?? l.group
-      if (grp == null || grp === '') return false
-      return Number(grp) === num
+      if (ownLeaderUserIds.length > 0 && l.graded_by && ownLeaderUserIds.includes(l.graded_by)) {
+        return true
+      }
+      const st = getStudentInfo(l.student_id)
+      const grp = st ? st.group_number : l.group_number
+      return Number(grp) === Number(assignedCrossGroup)
     }).length
 
     const groupAttRows = attendanceLogs.filter((a) => {
-      const rawDate = a.attendance_date || a.date || a.created_at || ''
-      if (normalizeDateKey(rawDate) !== targetKey) return false
+      if (!a) return false
+      const attKey = normalizeDateKey(a.attendance_date || a.date || a.created_at)
+      if (!attKey || attKey !== targetKey) return false
+      if (ownLeaderUserIds.length > 0 && a.recorded_by && ownLeaderUserIds.includes(a.recorded_by)) {
+        return true
+      }
       const st = getStudentInfo(a.student_id)
       const grp = st ? st.group_number : a.group_number
       return Number(grp) === num
@@ -1149,6 +1160,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
     const hasConfirmedSession = ['Buổi sáng', 'Buổi chiều', 'Tiết 1', 'Tiết 2', 'Tiết 3', 'Tiết 4', 'Tiết 5'].some(
       (sess) =>
+        typeof window !== 'undefined' &&
         window.localStorage.getItem(
           `lhhp_att_done_${activeClass?.id || 'cls'}_${num}_${targetKey}_${sess}`
         ) === '1'
@@ -1156,8 +1168,10 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
     const hasAttendanceUpdated = groupAttRows.length > 0 || hasConfirmedSession
     const hasScoreUpdated = groupScoreCount > 0
+
     return {
       groupNumber: num,
+      assignedCrossGroup,
       leaderNames,
       groupScoreCount,
       attendanceCount: groupAttRows.length,
@@ -1171,7 +1185,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   async function handleCopyMissingGroupReminder() {
     if (incompleteGroups.length === 0) return
     const text = [
-      `NHẮC CẬP NHẬT DỮ LIỆU LỚP ${currentClassName} – NGÀY ${formatVNDate(checkUpdateDate)}:`,
+      `NHẮC CẬP NHẬT DỮ LIỆU LỚP ${currentClassName} – NGÀY ${formatVNDate(targetKey)}:`,
       ...incompleteGroups.map((g) => {
         const leaderText = g.leaderNames.length > 0 ? ` (${g.leaderNames.join(', ')})` : ''
         const missingParts = []
@@ -1183,7 +1197,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     ].join('\n')
     try {
       await navigator.clipboard.writeText(text)
-      setMessage(`Đã sao chép lời nhắc các tổ chưa cập nhật ngày ${formatVNDate(checkUpdateDate)}!`)
+      setMessage(`Đã sao chép lời nhắc các tổ chưa cập nhật ngày ${formatVNDate(targetKey)}!`)
     } catch {
       setMessage(text)
     }
@@ -1539,8 +1553,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <div>
                   <strong style={{ fontSize: '15px', color: incompleteGroups.length > 0 ? '#991b1b' : '#15803d' }}>
                     {incompleteGroups.length > 0
-                      ? `🔔 Cảnh báo: Còn ${incompleteGroups.length}/${groupCount} tổ chưa cập nhật đủ dữ liệu ngày ${formatVNDate(checkUpdateDate)}`
-                      : `✅ Đủ dữ liệu: Tất cả ${groupCount}/${groupCount} tổ đã cập nhật xong ngày ${formatVNDate(checkUpdateDate)}`}
+                      ? `🔔 Cảnh báo: Còn ${incompleteGroups.length}/${groupCount} tổ chưa cập nhật đủ dữ liệu ngày ${formatVNDate(targetKey)}`
+                      : `✅ Đủ dữ liệu: Tất cả ${groupCount}/${groupCount} tổ đã cập nhật xong ngày ${formatVNDate(targetKey)}`}
                   </strong>
                   <div style={{ fontSize: '13px', color: '#475569', marginTop: '2px' }}>
                     Kiểm tra trước hoặc trong 15 phút đầu giờ sáng để nhắc tổ trưởng cập nhật từ sổ theo dõi của tổ.
@@ -1548,18 +1562,37 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                   <button
-                   type="button" onClick={() => { window.__lhhpAlertDate = prevSchoolDayStr; window.dispatchEvent(new Event('lhhp-alert-date-change')) }}
-                    style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDate || todayStr) === prevSchoolDayStr ? '2px solid #0284c7' : '1px solid #cbd5e1' }}
+                    type="button"
+                    onClick={() => setCheckUpdateDate(prevSchoolDayStr)}
+                    style={{
+                      padding: '5px 10px', borderRadius: '7px', cursor: 'pointer', fontWeight: 600,
+                      background: targetKey === prevSchoolDayStr ? '#e0f2fe' : '#ffffff',
+                      color: targetKey === prevSchoolDayStr ? '#0369a1' : '#334155',
+                      border: targetKey === prevSchoolDayStr ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                    }}
                   >
                     Buổi trước ({formatVNDate(prevSchoolDayStr)})
                   </button>
                   <button
-                   type="button" onClick={() => { window.__lhhpAlertDate = todayStr; window.dispatchEvent(new Event('lhhp-alert-date-change')) }}
-style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDate || todayStr) === todayStr ? '2px solid #0284c7' : '1px solid #cbd5e1' }}
+                    type="button"
+                    onClick={() => setCheckUpdateDate(todayStr)}
+                    style={{
+                      padding: '5px 10px', borderRadius: '7px', cursor: 'pointer', fontWeight: 600,
+                      background: targetKey === todayStr ? '#e0f2fe' : '#ffffff',
+                      color: targetKey === todayStr ? '#0369a1' : '#334155',
+                      border: targetKey === todayStr ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                    }}
                   >
                     Hôm nay
                   </button>
-                  <input type="date" value={window.__lhhpAlertDate || todayStr} onChange={(e) => { window.__lhhpAlertDate = e.target.value; window.dispatchEvent(new Event('lhhp-alert-date-change')) }} />
+                  <input
+                    type="date"
+                    value={targetKey}
+                    onChange={(e) => {
+                      if (e.target.value) setCheckUpdateDate(e.target.value)
+                    }}
+                    style={{ padding: '5px 9px', borderRadius: '7px', border: '1px solid #0284c7', background: '#ffffff', fontWeight: 600 }}
+                  />
                   {incompleteGroups.length > 0 && (
                     <button type="button" onClick={handleCopyMissingGroupReminder} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>
                       📋 Sao chép nhắc Zalo
@@ -1586,6 +1619,7 @@ style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDa
               </div>
             </div>
           )}
+
           {/* KHÓA SỔ DỮ LIỆU ĐẾN NGÀY */}
           {activeClass && (
             <div className="panel" style={{ marginBottom: '18px', padding: '12px 16px', borderLeft: '4px solid #f59e0b', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
@@ -1840,6 +1874,7 @@ style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDa
           )}
         </div>
       )}
+
       {activeTab === 'classes' && (
         <>
           <div className="panel" style={{ marginBottom: '20px' }}>
