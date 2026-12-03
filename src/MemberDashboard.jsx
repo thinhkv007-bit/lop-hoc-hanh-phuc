@@ -42,6 +42,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
   const [feedbackText, setFeedbackText] = useState('')
   const [isSendingFeedback, setIsSendingFeedback] = useState(false)
   const [feedbackStatus, setFeedbackStatus] = useState('')
+  const [deletingFeedbackId, setDeletingFeedbackId] = useState(null)
   const [myFeedbacks, setMyFeedbacks] = useState([])
   const [isLoadingFeedbacks, setIsLoadingFeedbacks] = useState(false)
 
@@ -128,6 +129,36 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
       setFeedbackStatus('Lỗi gửi ý kiến: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsSendingFeedback(false)
+    }
+  }
+
+  async function handleDeleteMyFeedback(fb) {
+    if (!window.confirm('Bạn có chắc muốn xóa ý kiến này không?')) return
+    setFeedbackStatus('')
+    if (!memberData?.classCode || !student?.id || !memberData?.password) {
+      setFeedbackStatus('Thiếu thông tin phiên đăng nhập, vui lòng đăng nhập lại.')
+      return
+    }
+
+    setDeletingFeedbackId(fb.id)
+    try {
+      const { data, error } = await supabase.rpc('delete_member_feedback', {
+        p_class_code: memberData.classCode,
+        p_student_id: Number(student.id),
+        p_password: memberData.password,
+        p_feedback_id: Number(fb.id),
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setFeedbackStatus(data?.error || 'Không xóa được ý kiến.')
+        return
+      }
+      setMyFeedbacks((prev) => prev.filter((item) => item.id !== fb.id))
+      setFeedbackStatus('✅ Đã xóa ý kiến.')
+    } catch (err) {
+      setFeedbackStatus('Lỗi xóa ý kiến: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setDeletingFeedbackId(null)
     }
   }
 
@@ -554,8 +585,27 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
                     fontSize: '13.5px',
                   }}
                 >
-                  <div style={{ color: '#475569', fontSize: '12.5px', marginBottom: '4px' }}>
-                    <strong>{fb.sender_role}</strong> · <span>{formatVNDate(fb.feedback_date)}</span>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '8px',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    <div style={{ color: '#475569', fontSize: '12.5px' }}>
+                      <strong>{fb.sender_role}</strong> · <span>{formatVNDate(fb.feedback_date)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="danger-link"
+                      disabled={deletingFeedbackId === fb.id}
+                      onClick={() => handleDeleteMyFeedback(fb)}
+                      style={{ fontSize: '12.5px', fontWeight: 600 }}
+                    >
+                      {deletingFeedbackId === fb.id ? 'Đang xóa...' : 'Xóa'}
+                    </button>
                   </div>
                   <div style={{ color: '#0f172a', whiteSpace: 'pre-wrap' }}>{fb.message}</div>
 
