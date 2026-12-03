@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { supabase } from './supabaseClient'
 
 function toLocalYMD(date = new Date()) {
   const y = date.getFullYear()
@@ -37,6 +38,11 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
   const [customStartDate, setCustomStartDate] = useState(() => getCurrentWeekRange().start)
   const [customEndDate, setCustomEndDate] = useState(() => getCurrentWeekRange().end)
 
+  const [senderRole, setSenderRole] = useState('Phụ huynh')
+  const [feedbackText, setFeedbackText] = useState('')
+  const [isSendingFeedback, setIsSendingFeedback] = useState(false)
+  const [feedbackStatus, setFeedbackStatus] = useState('')
+
   const student = memberData?.student || {}
   const classInfo = memberData?.classInfo || {}
   const allLogs = memberData?.logs || []
@@ -62,6 +68,42 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
     } else if (preset === 'THIS_MONTH') {
       setCustomStartDate(monthRange.start)
       setCustomEndDate(monthRange.end)
+    }
+  }
+
+  async function handleSendFeedback(e) {
+    e.preventDefault()
+    setFeedbackStatus('')
+    const cleanMsg = feedbackText.trim()
+    if (!cleanMsg) return
+
+    if (!memberData?.classCode || !student?.id || !memberData?.password) {
+      setFeedbackStatus('Thiếu thông tin phiên đăng nhập, vui lòng đăng nhập lại.')
+      return
+    }
+
+    setIsSendingFeedback(true)
+    try {
+      const { data, error } = await supabase.rpc('submit_member_feedback', {
+        p_class_code: memberData.classCode,
+        p_student_id: Number(student.id),
+        p_password: memberData.password,
+        p_sender_role: senderRole,
+        p_message: cleanMsg,
+      })
+
+      if (error) throw error
+      if (!data?.ok) {
+        setFeedbackStatus(data?.error || 'Không gửi được ý kiến.')
+        return
+      }
+
+      setFeedbackText('')
+      setFeedbackStatus('✅ Đã gửi ý kiến tới Giáo viên chủ nhiệm!')
+    } catch (err) {
+      setFeedbackStatus('Lỗi gửi ý kiến: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSendingFeedback(false)
     }
   }
 
@@ -388,6 +430,64 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Khung gửi ý kiến của Học sinh / Phụ huynh tới GVCN */}
+      <div className="panel" style={{ marginTop: '20px', borderLeft: '4px solid #0284c7' }}>
+        <h3 style={{ marginTop: 0 }}>💬 Gửi ý kiến / trao đổi với Giáo viên chủ nhiệm</h3>
+        <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: '#475569' }}>
+          Học sinh hoặc phụ huynh có thắc mắc về điểm chấm hay chuyên cần trong ngày có thể gửi trực tiếp cho GVCN.
+        </p>
+
+        <form onSubmit={handleSendFeedback} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+            <label style={{ fontSize: '14px', fontWeight: 600 }}>Người gửi:</label>
+            <select
+              value={senderRole}
+              onChange={(e) => setSenderRole(e.target.value)}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+              }}
+            >
+              <option value="Phụ huynh">Phụ huynh</option>
+              <option value="Học sinh">Học sinh</option>
+            </select>
+          </div>
+
+          <textarea
+            rows={3}
+            className="bulk-textarea"
+            placeholder={`Nhập ý kiến của phụ huynh hoặc ${student.full_name || 'học sinh'} gửi GVCN...`}
+            value={feedbackText}
+            onChange={(e) => setFeedbackText(e.target.value)}
+            required
+          />
+
+          <div>
+            <button
+              type="submit"
+              className="primary-btn"
+              disabled={isSendingFeedback || !feedbackText.trim()}
+            >
+              {isSendingFeedback ? 'Đang gửi...' : '📤 Gửi ý kiến cho GVCN'}
+            </button>
+          </div>
+
+          {feedbackStatus && (
+            <div
+              style={{
+                fontSize: '13.5px',
+                fontWeight: 600,
+                color: feedbackStatus.startsWith('✅') ? '#15803d' : '#b91c1c',
+              }}
+            >
+              {feedbackStatus}
+            </div>
+          )}
+        </form>
       </div>
     </section>
   )

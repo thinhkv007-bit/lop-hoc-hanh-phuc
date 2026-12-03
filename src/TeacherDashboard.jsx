@@ -88,6 +88,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [profiles, setProfiles] = useState([])
   const [allProfiles, setAllProfiles] = useState([])
   const [assignments, setAssignments] = useState([])
+  const [feedbacks, setFeedbacks] = useState([])
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
@@ -265,16 +266,37 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           .from('grading_assignments').select('*').eq('class_id', classData.id)
           .is('revoked_at', null).order('assigned_group', { ascending: true })
         setAssignments(assignData || [])
+
+        const { data: fbData } = await supabase
+          .from('member_feedbacks')
+          .select('*')
+          .eq('class_id', classData.id)
+          .order('created_at', { ascending: false })
+        setFeedbacks(fbData || [])
       } else {
         setStudents([])
         setScoreLogs([])
         setAttendanceLogs([])
         setAssignments([])
+        setFeedbacks([])
       }
     } catch (err) {
       setMessage('Không tải được dữ liệu: ' + (err.message || 'Lỗi không xác định'))
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleToggleFeedbackResolved(fb) {
+    const nextVal = !fb.is_resolved
+    const { data, error } = await supabase
+      .from('member_feedbacks')
+      .update({ is_resolved: nextVal })
+      .eq('id', fb.id)
+      .select()
+      .single()
+    if (!error && data) {
+      setFeedbacks((prev) => prev.map((item) => (item.id === fb.id ? data : item)))
     }
   }
 
@@ -1113,7 +1135,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     return s.slice(0, 10)
   }
 
-  const targetKey = normalizeDateKey(checkUpdateDate) || prevSchoolDayStr
+  const targetKey = normalizeDateKey(checkUpdateDate) || todayStr
 
   const absentOnlyLogs = attendanceLogs.filter((a) => a.status === 'P' || a.status === 'K')
   const groupUpdateStatuses = Array.from({ length: groupCount }, (_, i) => i + 1).map((num) => {
@@ -1656,6 +1678,57 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <input type="password" placeholder="Nhập lại mật khẩu mới *" value={confirmTeacherPassword} onChange={(e) => setConfirmTeacherPassword(e.target.value)} minLength={6} required />
                 <button type="submit" className="primary-btn" disabled={isUpdatingTeacherPassword}>{isUpdatingTeacherPassword ? 'Đang cập nhật...' : '💾 Lưu mật khẩu mới'}</button>
               </form>
+            </div>
+          )}
+
+          {/* HỘP THƯ Ý KIẾN TỪ HỌC SINH & PHỤ HUYNH */}
+          {activeClass && feedbacks.length > 0 && (
+            <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>
+              <h3 style={{ margin: '0 0 12px' }}>
+                💬 Ý kiến từ Học sinh &amp; Phụ huynh ({feedbacks.filter((f) => !f.is_resolved).length} chưa xử lý / {feedbacks.length} tổng)
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {feedbacks.map((fb) => {
+                  const st = getStudentInfo(fb.student_id)
+                  return (
+                    <div
+                      key={fb.id}
+                      style={{
+                        background: fb.is_resolved ? '#f8fafc' : '#f0f9ff',
+                        border: '1px solid #bae6fd',
+                        borderRadius: '8px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ fontSize: '13.5px' }}>
+                        <strong>{fb.sender_role}</strong> của <strong>{st?.full_name || `HS #${fb.student_id}`}</strong>
+                        {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · <span>{formatVNDate(fb.feedback_date)}</span>
+                        <div style={{ marginTop: '4px', color: '#0f172a' }}>{fb.message}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFeedbackResolved(fb)}
+                        style={{
+                          padding: '5px 10px',
+                          borderRadius: '7px',
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          cursor: 'pointer',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {fb.is_resolved ? '✓ Đã xử lý' : 'Đánh dấu đã xử lý'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           )}
 
