@@ -683,6 +683,9 @@ function App() {
               memberData={memberSession}
               onRefresh={handleRefreshMemberScore}
               isRefreshing={isRefreshingMember}
+              onPasswordChanged={(newPwd) =>
+                setMemberSession((prev) => (prev ? { ...prev, password: newPwd } : prev))
+              }
             />
           </div>
         ) : (
