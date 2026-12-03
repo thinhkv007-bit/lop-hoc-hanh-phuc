@@ -44,6 +44,12 @@ function App() {
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false)
   const [recoveryMessage, setRecoveryMessage] = useState('')
 
+  const [showLeaderPasswordBox, setShowLeaderPasswordBox] = useState(false)
+  const [leaderNewPassword, setLeaderNewPassword] = useState('')
+  const [leaderConfirmPassword, setLeaderConfirmPassword] = useState('')
+  const [isUpdatingLeaderPassword, setIsUpdatingLeaderPassword] = useState(false)
+  const [leaderPasswordNotice, setLeaderPasswordNotice] = useState('')
+
   const [loginError, setLoginError] = useState('')
   const [authNotice, setAuthNotice] = useState('')
   const [isLoggingIn, setIsLoggingIn] = useState(false)
@@ -326,6 +332,37 @@ function App() {
     setLoginError('')
   }
 
+  async function handleChangeLeaderPassword(e) {
+    e.preventDefault()
+    setLeaderPasswordNotice('')
+
+    if (leaderNewPassword.length < 6) {
+      setLeaderPasswordNotice('Mật khẩu mới phải có ít nhất 6 ký tự.')
+      return
+    }
+    if (leaderNewPassword !== leaderConfirmPassword) {
+      setLeaderPasswordNotice('Hai mật khẩu mới chưa trùng khớp.')
+      return
+    }
+
+    setIsUpdatingLeaderPassword(true)
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: leaderNewPassword,
+      })
+      if (error) throw error
+
+      setLeaderNewPassword('')
+      setLeaderConfirmPassword('')
+      setShowLeaderPasswordBox(false)
+      setLeaderPasswordNotice('✅ Đã đổi mật khẩu tài khoản Ban cán sự thành công!')
+    } catch (err) {
+      setLeaderPasswordNotice('Không thể đổi mật khẩu: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsUpdatingLeaderPassword(false)
+    }
+  }
+
   async function handleTeacherRegister(event) {
     event.preventDefault()
     setLoginError('')
@@ -506,6 +543,8 @@ function App() {
         role: profile.role,
         fullName: displayName,
       })
+      setShowLeaderPasswordBox(false)
+      setLeaderPasswordNotice('')
       setSelectedRole(null)
     } catch {
       setLoginError('Đăng nhập gặp lỗi. Vui lòng thử lại.')
@@ -523,6 +562,8 @@ function App() {
     setLoggedInUser(null)
     setSelectedRole(null)
     setOpenClassesAfterLogin(false)
+    setShowLeaderPasswordBox(false)
+    setLeaderPasswordNotice('')
     setLoginError('')
     setAuthNotice('')
   }
@@ -632,10 +673,90 @@ function App() {
                     : ''}
                 </span>
               </div>
-              <button type="button" className="logout-button" onClick={handleLogout}>
-                Đăng xuất
-              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {loggedInUser.role !== 'ADMIN' && (
+                  <button
+                    type="button"
+                    className="nav-back-btn"
+                    onClick={() => {
+                      setShowLeaderPasswordBox((prev) => !prev)
+                      setLeaderPasswordNotice('')
+                    }}
+                  >
+                    🔐 Đổi mật khẩu
+                  </button>
+                )}
+                <button type="button" className="logout-button" onClick={handleLogout}>
+                  Đăng xuất
+                </button>
+              </div>
             </div>
+
+            {loggedInUser.role !== 'ADMIN' && leaderPasswordNotice && (
+              <div
+                style={{
+                  marginBottom: '14px',
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  fontSize: '13.5px',
+                  fontWeight: 600,
+                  background: leaderPasswordNotice.startsWith('✅') ? '#f0fdf4' : '#fef2f2',
+                  color: leaderPasswordNotice.startsWith('✅') ? '#15803d' : '#b91c1c',
+                  border: leaderPasswordNotice.startsWith('✅')
+                    ? '1px solid #bbf7d0'
+                    : '1px solid #fecaca',
+                }}
+              >
+                {leaderPasswordNotice}
+              </div>
+            )}
+
+            {loggedInUser.role !== 'ADMIN' && showLeaderPasswordBox && (
+              <div className="panel" style={{ marginBottom: '16px', borderLeft: '4px solid #0284c7' }}>
+                <div style={{ fontWeight: 700, marginBottom: '10px', color: '#0f172a' }}>
+                  🔐 Đổi mật khẩu tài khoản Ban cán sự của {loggedInUser.fullName}
+                </div>
+                <form onSubmit={handleChangeLeaderPassword} className="inline-form">
+                  <input
+                    type="password"
+                    placeholder="Mật khẩu mới (>= 6 ký tự) *"
+                    value={leaderNewPassword}
+                    onChange={(e) => setLeaderNewPassword(e.target.value)}
+                    minLength={6}
+                    required
+                  />
+                  <input
+                    type="password"
+                    placeholder="Nhập lại mật khẩu mới *"
+                    value={leaderConfirmPassword}
+                    onChange={(e) => setLeaderConfirmPassword(e.target.value)}
+                    minLength={6}
+                    required
+                  />
+                  <button type="submit" className="primary-btn" disabled={isUpdatingLeaderPassword}>
+                    {isUpdatingLeaderPassword ? 'Đang lưu...' : '💾 Lưu mật khẩu mới'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLeaderPasswordBox(false)
+                      setLeaderNewPassword('')
+                      setLeaderConfirmPassword('')
+                    }}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Hủy
+                  </button>
+                </form>
+              </div>
+            )}
 
             {loggedInUser.role === 'ADMIN' ? (
               <TeacherDashboard
