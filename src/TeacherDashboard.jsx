@@ -138,6 +138,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [filterGroup, setFilterGroup] = useState('ALL')
   const [selectedStudentIds, setSelectedStudentIds] = useState([])
   const [isBulkDeleting, setIsBulkDeleting] = useState(false)
+  const [resettingStudentId, setResettingStudentId] = useState(null)
   const [fullName, setFullName] = useState('')
   const [studentCode, setStudentCode] = useState('')
   const [gender, setGender] = useState('Nam')
@@ -367,6 +368,31 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setReplyDraftText('')
     }
     setMessage('Đã xóa ý kiến.')
+  }
+
+  async function handleResetStudentPassword(student) {
+    const defaultPwd = activeClass?.member_password || '123456'
+    if (!window.confirm(`Đặt lại mật khẩu đăng nhập của "${student.full_name}" về mật khẩu chung của lớp ("${defaultPwd}")?`)) return
+    setResettingStudentId(student.id)
+    setMessage('')
+    try {
+      const { data, error } = await supabase.rpc('reset_student_member_password', {
+        p_student_id: Number(student.id),
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setMessage(data?.error || 'Không thể đặt lại mật khẩu.')
+        return
+      }
+      setStudents((prev) =>
+        prev.map((s) => (s.id === student.id ? { ...s, member_password: null } : s))
+      )
+      setMessage(`Đã đặt lại mật khẩu của "${student.full_name}" về mật khẩu chung của lớp ("${defaultPwd}").`)
+    } catch (err) {
+      setMessage('Lỗi đặt lại mật khẩu: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setResettingStudentId(null)
+    }
   }
 
   async function handleSaveLockDate(nextLockValue = lockDateInput) {
@@ -1610,7 +1636,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
               <p className="subtitle" style={{ margin: '4px 0 0' }}>
                 {activeClass ? (
                   <>
-                    Năm học {currentSchoolYear} · {groupCount} tổ · Mã lớp: <strong style={{ color: '#0369a1' }}>{currentClassCode}</strong> · MK xem điểm HS: <strong>{activeClass.member_password || '123456'}</strong>
+                    Năm học {currentSchoolYear} · {groupCount} tổ · Mã lớp: <strong style={{ color: '#0369a1' }}>{currentClassCode}</strong> · MK chung HS: <strong>{activeClass.member_password || '123456'}</strong>
                     {currentLockedDate ? <> · 🔒 Khóa sổ đến: <strong>{formatVNDate(currentLockedDate)}</strong></> : null}
                   </>
                 ) : 'Hãy tạo lớp học đầu tiên của Thầy/Cô để bắt đầu quản lý.'}
@@ -2330,17 +2356,18 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
               <thead>
                 <tr>
                   <th style={{ width: '40px', textAlign: 'center' }}><input type="checkbox" checked={allFilteredSelected} onChange={handleToggleSelectAllFiltered} style={{ width: '16px', height: '16px', cursor: 'pointer' }} /></th>
-                  <th>STT</th><th>Họ và tên</th><th>Giới tính</th><th>Tổ</th><th>Vai trò</th><th>Thao tác</th>
+                  <th>STT</th><th>Họ và tên</th><th>Giới tính</th><th>Tổ</th><th>Vai trò</th><th>Mật khẩu HS</th><th>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredStudents.length === 0 ? (
-                  <tr><td colSpan="7" className="empty-cell">Chưa có học sinh nào.</td></tr>
+                  <tr><td colSpan="8" className="empty-cell">Chưa có học sinh nào.</td></tr>
                 ) : (
                   filteredStudents.map((st, idx) => {
                     const isFemale = st.gender === 'Nữ'
                     const currentRole = st.group_role || 'Thành viên'
                     const isChecked = selectedStudentIds.includes(st.id)
+                    const hasCustomPwd = Boolean(st.member_password && String(st.member_password).trim())
                     return (
                       <tr key={st.id} style={isChecked ? { background: '#fef2f2' } : undefined}>
                         <td style={{ textAlign: 'center' }}><input type="checkbox" checked={isChecked} onChange={() => handleToggleSelectStudent(st.id)} style={{ width: '16px', height: '16px', cursor: 'pointer' }} /></td>
@@ -2361,6 +2388,34 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                             {!roleOptions.includes(currentRole) && <option value={currentRole}>{currentRole}</option>}
                             {roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}
                           </select>
+                        </td>
+                        <td>
+                          {hasCustomPwd ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ padding: '3px 8px', borderRadius: '999px', background: '#fef3c7', color: '#b45309', fontSize: '12px', fontWeight: 600 }}>
+                                🔒 Đã đổi riêng
+                              </span>
+                              <button
+                                type="button"
+                                disabled={resettingStudentId === st.id}
+                                onClick={() => handleResetStudentPassword(st)}
+                                style={{
+                                  padding: '4px 9px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #0284c7',
+                                  background: '#e0f2fe',
+                                  color: '#0369a1',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {resettingStudentId === st.id ? 'Đang đặt...' : '↺ Đặt lại MK'}
+                              </button>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: '12.5px', color: '#64748b' }}>MK chung lớp</span>
+                          )}
                         </td>
                         <td><button type="button" className="danger-link" onClick={() => handleDeleteStudent(st)}>Xóa</button></td>
                       </tr>
