@@ -1096,12 +1096,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const currentSchoolYear = activeClass?.school_year || '2026-2027'
   const currentClassCode = activeClass?.class_code || ''
   const currentLockedDate = activeClass?.locked_until_date || ''
-  const [, setAlertDateTick] = React.useState(0)
-  React.useEffect(() => {
-    const onDateChange = () => setAlertDateTick((n) => n + 1)
-    window.addEventListener('lhhp-alert-date-change', onDateChange)
-    return () => window.removeEventListener('lhhp-alert-date-change', onDateChange)
-  }, [])
+  
   const previewNewClassName = `${newClassGrade}/${String(newClassNumber).replace(/[^\d]/g, '') || '?'}`
 
   const todayStr = toLocalYMD()
