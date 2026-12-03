@@ -33,10 +33,18 @@ function getCurrentMonthRange() {
   return { start: toLocalYMD(firstDay), end: toLocalYMD(lastDay) }
 }
 
-export default function MemberDashboard({ memberData, onRefresh, isRefreshing }) {
+export default function MemberDashboard({ memberData, onRefresh, isRefreshing, onPasswordChanged }) {
   const [timeFilter, setTimeFilter] = useState('ALL') // 'ALL' | 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM'
   const [customStartDate, setCustomStartDate] = useState(() => getCurrentWeekRange().start)
   const [customEndDate, setCustomEndDate] = useState(() => getCurrentWeekRange().end)
+
+  const [activePassword, setActivePassword] = useState(() => memberData?.password || '')
+  const [showChangePwdBox, setShowChangePwdBox] = useState(false)
+  const [currentPwdInput, setCurrentPwdInput] = useState('')
+  const [newPwdInput, setNewPwdInput] = useState('')
+  const [confirmPwdInput, setConfirmPwdInput] = useState('')
+  const [isChangingPwd, setIsChangingPwd] = useState(false)
+  const [pwdStatus, setPwdStatus] = useState('')
 
   const [senderRole, setSenderRole] = useState('Phụ huynh')
   const [feedbackText, setFeedbackText] = useState('')
@@ -50,14 +58,21 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
   const classInfo = memberData?.classInfo || {}
   const allLogs = memberData?.logs || []
 
-  async function loadMyFeedbacks() {
-    if (!memberData?.classCode || !student?.id || !memberData?.password) return
+  useEffect(() => {
+    if (memberData?.password) {
+      setActivePassword(memberData.password)
+    }
+  }, [memberData?.password])
+
+  async function loadMyFeedbacks(pwdOverride) {
+    const pwdToUse = pwdOverride ?? activePassword ?? memberData?.password
+    if (!memberData?.classCode || !student?.id || !pwdToUse) return
     setIsLoadingFeedbacks(true)
     try {
       const { data, error } = await supabase.rpc('get_member_feedbacks_by_student', {
         p_class_code: memberData.classCode,
         p_student_id: Number(student.id),
-        p_password: memberData.password,
+        p_password: pwdToUse,
       })
       if (!error) {
         setMyFeedbacks(data || [])
@@ -69,7 +84,59 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
 
   useEffect(() => {
     loadMyFeedbacks()
-  }, [memberData?.classCode, student?.id, memberData?.password])
+  }, [memberData?.classCode, student?.id, activePassword])
+
+  async function handleChangeStudentPassword(e) {
+    e.preventDefault()
+    setPwdStatus('')
+
+    const cleanCurrent = currentPwdInput.trim()
+    const cleanNew = newPwdInput.trim()
+    const cleanConfirm = confirmPwdInput.trim()
+
+    if (cleanNew.length < 4) {
+      setPwdStatus('Mật khẩu mới phải có ít nhất 4 ký tự.')
+      return
+    }
+    if (cleanNew !== cleanConfirm) {
+      setPwdStatus('Mật khẩu mới và xác nhận mật khẩu chưa trùng khớp.')
+      return
+    }
+    if (!memberData?.classCode || !student?.id) {
+      setPwdStatus('Thiếu thông tin phiên đăng nhập, vui lòng đăng nhập lại.')
+      return
+    }
+
+    setIsChangingPwd(true)
+    try {
+      const { data, error } = await supabase.rpc('change_student_member_password', {
+        p_class_code: memberData.classCode,
+        p_student_id: Number(student.id),
+        p_current_password: cleanCurrent,
+        p_new_password: cleanNew,
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setPwdStatus(data?.error || 'Không đổi được mật khẩu.')
+        return
+      }
+
+      setActivePassword(cleanNew)
+      if (onPasswordChanged) {
+        onPasswordChanged(cleanNew)
+      }
+      setCurrentPwdInput('')
+      setNewPwdInput('')
+      setConfirmPwdInput('')
+      setShowChangePwdBox(false)
+      setPwdStatus('✅ Đã đổi mật khẩu riêng thành công! Lần sau em dùng mật khẩu mới này để đăng nhập.')
+      await loadMyFeedbacks(cleanNew)
+    } catch (err) {
+      setPwdStatus('Lỗi đổi mật khẩu: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsChangingPwd(false)
+    }
+  }
 
   const todayStr = toLocalYMD()
   const weekRange = getCurrentWeekRange()
@@ -101,7 +168,8 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
     const cleanMsg = feedbackText.trim()
     if (!cleanMsg) return
 
-    if (!memberData?.classCode || !student?.id || !memberData?.password) {
+    const pwdToUse = activePassword || memberData?.password
+    if (!memberData?.classCode || !student?.id || !pwdToUse) {
       setFeedbackStatus('Thiếu thông tin phiên đăng nhập, vui lòng đăng nhập lại.')
       return
     }
@@ -111,7 +179,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
       const { data, error } = await supabase.rpc('submit_member_feedback', {
         p_class_code: memberData.classCode,
         p_student_id: Number(student.id),
-        p_password: memberData.password,
+        p_password: pwdToUse,
         p_sender_role: senderRole,
         p_message: cleanMsg,
       })
@@ -124,7 +192,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
 
       setFeedbackText('')
       setFeedbackStatus('✅ Đã gửi ý kiến tới Giáo viên chủ nhiệm!')
-      await loadMyFeedbacks()
+      await loadMyFeedbacks(pwdToUse)
     } catch (err) {
       setFeedbackStatus('Lỗi gửi ý kiến: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -135,7 +203,8 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
   async function handleDeleteMyFeedback(fb) {
     if (!window.confirm('Bạn có chắc muốn xóa ý kiến này không?')) return
     setFeedbackStatus('')
-    if (!memberData?.classCode || !student?.id || !memberData?.password) {
+    const pwdToUse = activePassword || memberData?.password
+    if (!memberData?.classCode || !student?.id || !pwdToUse) {
       setFeedbackStatus('Thiếu thông tin phiên đăng nhập, vui lòng đăng nhập lại.')
       return
     }
@@ -145,7 +214,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
       const { data, error } = await supabase.rpc('delete_member_feedback', {
         p_class_code: memberData.classCode,
         p_student_id: Number(student.id),
-        p_password: memberData.password,
+        p_password: pwdToUse,
         p_feedback_id: Number(fb.id),
       })
       if (error) throw error
@@ -241,6 +310,17 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
             <button
               type="button"
               className="nav-back-btn"
+              onClick={() => {
+                setShowChangePwdBox((prev) => !prev)
+                setPwdStatus('')
+              }}
+            >
+              🔐 Đổi mật khẩu
+            </button>
+
+            <button
+              type="button"
+              className="nav-back-btn"
               disabled={isRefreshing}
               onClick={onRefresh}
             >
@@ -248,6 +328,85 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
             </button>
           </div>
         </div>
+
+        {pwdStatus && (
+          <div
+            style={{
+              marginBottom: '14px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              fontSize: '13.5px',
+              fontWeight: 600,
+              background: pwdStatus.startsWith('✅') ? '#f0fdf4' : '#fef2f2',
+              color: pwdStatus.startsWith('✅') ? '#15803d' : '#b91c1c',
+              border: pwdStatus.startsWith('✅') ? '1px solid #bbf7d0' : '1px solid #fecaca',
+            }}
+          >
+            {pwdStatus}
+          </div>
+        )}
+
+        {showChangePwdBox && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '14px',
+              borderRadius: '10px',
+              background: '#f8fafc',
+              border: '1px solid #cbd5e1',
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: '10px', color: '#0f172a' }}>
+              🔐 Đặt mật khẩu riêng cho tài khoản của {student.full_name}
+            </div>
+            <form onSubmit={handleChangeStudentPassword} className="inline-form">
+              <input
+                type="password"
+                placeholder="Mật khẩu hiện tại *"
+                value={currentPwdInput}
+                onChange={(e) => setCurrentPwdInput(e.target.value)}
+                required
+              />
+              <input
+                type="password"
+                placeholder="Mật khẩu mới (>= 4 ký tự) *"
+                value={newPwdInput}
+                onChange={(e) => setNewPwdInput(e.target.value)}
+                minLength={4}
+                required
+              />
+              <input
+                type="password"
+                placeholder="Nhập lại mật khẩu mới *"
+                value={confirmPwdInput}
+                onChange={(e) => setConfirmPwdInput(e.target.value)}
+                minLength={4}
+                required
+              />
+              <button type="submit" className="primary-btn" disabled={isChangingPwd}>
+                {isChangingPwd ? 'Đang lưu...' : '💾 Lưu mật khẩu'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowChangePwdBox(false)
+                  setCurrentPwdInput('')
+                  setNewPwdInput('')
+                  setConfirmPwdInput('')
+                }}
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  cursor: 'pointer',
+                }}
+              >
+                Hủy
+              </button>
+            </form>
+          </div>
+        )}
 
         {/* Bộ lọc thời gian */}
         <div
@@ -552,7 +711,7 @@ export default function MemberDashboard({ memberData, onRefresh, isRefreshing })
             </strong>
             <button
               type="button"
-              onClick={loadMyFeedbacks}
+              onClick={() => loadMyFeedbacks()}
               disabled={isLoadingFeedbacks}
               style={{
                 padding: '4px 10px',
