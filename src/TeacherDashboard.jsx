@@ -287,15 +287,22 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
   async function handleToggleFeedbackResolved(fb) {
     const nextVal = !fb.is_resolved
-    const { data, error } = await supabase
-      .from('member_feedbacks')
-      .update({ is_resolved: nextVal })
-      .eq('id', fb.id)
-      .select()
-      .single()
-    if (!error && data) {
-      setFeedbacks((prev) => prev.map((item) => (item.id === fb.id ? data : item)))
+    setMessage('')
+    const { data, error } = await supabase.rpc('set_member_feedback_resolved', {
+      p_feedback_id: Number(fb.id),
+      p_is_resolved: nextVal,
+    })
+    if (error) {
+      setMessage('Không thể cập nhật trạng thái ý kiến: ' + error.message)
+      return
     }
+    if (!data?.ok) {
+      setMessage(data?.error || 'Không thể cập nhật trạng thái ý kiến.')
+      return
+    }
+    const updatedRow = data.feedback || { ...fb, is_resolved: nextVal }
+    setFeedbacks((prev) => prev.map((item) => (item.id === fb.id ? updatedRow : item)))
+    setMessage(nextVal ? 'Đã đánh dấu ý kiến là Đã xử lý.' : 'Đã chuyển ý kiến về Chưa xử lý.')
   }
 
   async function handleDeleteFeedback(fb) {
