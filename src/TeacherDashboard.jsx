@@ -91,7 +91,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
-  const [checkUpdateDate, setCheckUpdateDate] = useState(() => getPreviousSchoolDayYMD())
+  const [checkUpdateDate, setCheckUpdateDate] = useState(() => toLocalYMD())
   const [lockDateInput, setLockDateInput] = useState('')
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
   const [isCloningCriteria, setIsCloningCriteria] = useState(false)
