@@ -1096,6 +1096,12 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const currentSchoolYear = activeClass?.school_year || '2026-2027'
   const currentClassCode = activeClass?.class_code || ''
   const currentLockedDate = activeClass?.locked_until_date || ''
+  const [, setAlertDateTick] = React.useState(0)
+  React.useEffect(() => {
+    const onDateChange = () => setAlertDateTick((n) => n + 1)
+    window.addEventListener('lhhp-alert-date-change', onDateChange)
+    return () => window.removeEventListener('lhhp-alert-date-change', onDateChange)
+  }, [])
   const previewNewClassName = `${newClassGrade}/${String(newClassNumber).replace(/[^\d]/g, '') || '?'}`
 
   const todayStr = toLocalYMD()
@@ -1547,18 +1553,18 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                   <button
-                    type="button" onClick={() => { window.__lhhpAlertDate = prevSchoolDayStr; setCheckUpdatedDate(prevSchoolDayStr) }}
-                    style={{ padding: '5px 10px', borderRadius: '7px', border: checkUpdateDate === prevSchoolDayStr ? '1px solid #0284c7' : '1px solid #cbd5e1', background: checkUpdateDate === prevSchoolDayStr ? '#e0f2fe' : '#ffffff', color: checkUpdateDate === prevSchoolDayStr ? '#0369a1' : '#334155', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                   type="button" onClick={() => { window.__lhhpAlertDate = prevSchoolDayStr; window.dispatchEvent(new Event('lhhp-alert-date-change')) }}
+                    style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDate || todayStr) === prevSchoolDayStr ? '2px solid #0284c7' : '1px solid #cbd5e1' }}
                   >
                     Buổi trước ({formatVNDate(prevSchoolDayStr)})
                   </button>
                   <button
-                    type="button" onClick={() => { window.__lhhpAlertDate = todayStr; setCheckUpdatedDate(todayStr) }}
-                    style={{ padding: '5px 10px', borderRadius: '7px', border: checkUpdateDate === todayStr ? '1px solid #0284c7' : '1px solid #cbd5e1', background: checkUpdateDate === todayStr ? '#e0f2fe' : '#ffffff', color: checkUpdateDate === todayStr ? '#0369a1' : '#334155', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                   type="button" onClick={() => { window.__lhhpAlertDate = todayStr; window.dispatchEvent(new Event('lhhp-alert-date-change')) }}
+style={{ padding: '5px 10px', borderRadius: '7px', border: (window.__lhhpAlertDate || todayStr) === todayStr ? '2px solid #0284c7' : '1px solid #cbd5e1' }}
                   >
                     Hôm nay
                   </button>
-                  <input type="date" value={checkUpdateDate} onChange={(e) => { window.__lhhpAlertDate = e.target.value; setCheckUpdatedDate(e.target.value) }} style={{ padding: '5px 8px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px' }} />
+                  <input type="date" value={window.__lhhpAlertDate || todayStr} onChange={(e) => { window.__lhhpAlertDate = e.target.value; window.dispatchEvent(new Event('lhhp-alert-date-change')) }} />
                   {incompleteGroups.length > 0 && (
                     <button type="button" onClick={handleCopyMissingGroupReminder} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>
                       📋 Sao chép nhắc Zalo
