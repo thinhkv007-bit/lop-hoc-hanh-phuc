@@ -139,6 +139,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [selectedStudentIds, setSelectedStudentIds] = useState([])
   const [isBulkDeleting, setIsBulkDeleting] = useState(false)
   const [resettingStudentId, setResettingStudentId] = useState(null)
+  const [resettingLeaderUserId, setResettingLeaderUserId] = useState(null)
   const [fullName, setFullName] = useState('')
   const [studentCode, setStudentCode] = useState('')
   const [gender, setGender] = useState('Nam')
@@ -392,6 +393,29 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setMessage('Lỗi đặt lại mật khẩu: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setResettingStudentId(null)
+    }
+  }
+
+  async function handleResetLeaderPassword(userId) {
+    const leaderName = getProfileLabel(userId)
+    if (!window.confirm(`Đặt lại mật khẩu đăng nhập của Ban cán sự "${leaderName}" về mật khẩu chung "123456"?`)) return
+    setResettingLeaderUserId(userId)
+    setMessage('')
+    try {
+      const { data, error } = await supabase.rpc('reset_leader_password_by_teacher', {
+        p_leader_user_id: userId,
+        p_new_password: '123456',
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setMessage(data?.error || 'Không thể đặt lại mật khẩu Ban cán sự.')
+        return
+      }
+      setMessage(`Đã đặt lại mật khẩu của Ban cán sự "${leaderName}" về mặc định "123456".`)
+    } catch (err) {
+      setMessage('Lỗi đặt lại mật khẩu Ban cán sự: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setResettingLeaderUserId(null)
     }
   }
 
@@ -1378,7 +1402,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   else if (attSummaryRange === 'CUSTOM') {
     if (attStartDate && attEndDate) attSummaryLabel = `Từ ${formatVNDate(attStartDate)} đến ${formatVNDate(attEndDate)}`
     else if (attStartDate) attSummaryLabel = `Từ ${formatVNDate(attStartDate)} trở đi`
-    else if (attEndDate) attSummaryLabel = `Đến ${formatVNDate(attEndDate)}`
+    else if (attEndDate) attSummaryLabel = `Đến ngày ${formatVNDate(attEndDate)}`
   }
 
   const studentAttendanceSummary = students
@@ -2522,10 +2546,10 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             )}
             <div className="table-wrap">
               <table className="data-table">
-                <thead><tr><th>STT</th><th>Ban cán sự</th><th>Thuộc tổ</th><th>Chấm điểm cho tổ</th><th>Thao tác</th></tr></thead>
+                <thead><tr><th>STT</th><th>Ban cán sự</th><th>Thuộc tổ</th><th>Chấm điểm cho tổ</th><th>Mật khẩu BCS</th><th>Thao tác</th></tr></thead>
                 <tbody>
                   {displayedAssignments.length === 0 ? (
-                    <tr><td colSpan="5" className="empty-cell">Chưa có phân công nào.</td></tr>
+                    <tr><td colSpan="6" className="empty-cell">Chưa có phân công nào.</td></tr>
                   ) : (
                     displayedAssignments.map((a, idx) => {
                       const matchedStudent = getStudentByProfile(a.user_id)
@@ -2545,6 +2569,25 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                               {isCrossGrading && <span style={{ padding: '3px 9px', borderRadius: '999px', background: '#dcfce7', color: '#15803d', fontSize: '12px', fontWeight: 600 }}>🔀 Chấm chéo</span>}
                               {isSelfGrading && <span style={{ padding: '3px 9px', borderRadius: '999px', background: '#fef3c7', color: '#b45309', fontSize: '12px', fontWeight: 600 }}>⚠️ Tự chấm tổ mình</span>}
                             </div>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              disabled={resettingLeaderUserId === a.user_id}
+                              onClick={() => handleResetLeaderPassword(a.user_id)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '6px',
+                                border: '1px solid #0284c7',
+                                background: '#e0f2fe',
+                                color: '#0369a1',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {resettingLeaderUserId === a.user_id ? 'Đang đặt...' : '↺ Đặt lại MK (123456)'}
+                            </button>
                           </td>
                           <td><button type="button" className="danger-link" onClick={() => handleRevokeAssignment(a)}>Thu hồi quyền</button></td>
                         </tr>
