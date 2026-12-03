@@ -89,6 +89,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [allProfiles, setAllProfiles] = useState([])
   const [assignments, setAssignments] = useState([])
   const [feedbacks, setFeedbacks] = useState([])
+  const [feedbackFilter, setFeedbackFilter] = useState('ALL') // 'ALL' | 'UNRESOLVED' | 'RESOLVED'
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
@@ -297,6 +298,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       .single()
     if (!error && data) {
       setFeedbacks((prev) => prev.map((item) => (item.id === fb.id ? data : item)))
+    }
+  }
+
+  async function handleDeleteFeedback(fb) {
+    if (!window.confirm('Bạn có chắc muốn xóa ý kiến này không?')) return
+    const { error } = await supabase.from('member_feedbacks').delete().eq('id', fb.id)
+    if (!error) {
+      setFeedbacks((prev) => prev.filter((item) => item.id !== fb.id))
+      setMessage('Đã xóa ý kiến.')
     }
   }
 
@@ -1303,6 +1313,13 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const todayPCount = todayAbsentRows.filter((a) => a.status === 'P').length
   const todayKCount = todayAbsentRows.filter((a) => a.status === 'K').length
 
+  const unresolvedFeedbackCount = feedbacks.filter((f) => !f.is_resolved).length
+  const displayedFeedbacks = feedbacks.filter((fb) => {
+    if (feedbackFilter === 'UNRESOLVED') return !fb.is_resolved
+    if (feedbackFilter === 'RESOLVED') return Boolean(fb.is_resolved)
+    return true
+  })
+
   const filteredStudents = filterGroup === 'ALL' ? students : students.filter((s) => s.group_number === Number(filterGroup))
   const allFilteredSelected = filteredStudents.length > 0 && filteredStudents.every((s) => selectedStudentIds.includes(s.id))
 
@@ -1517,6 +1534,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <button type="button" className={activeTab === 'leaders' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('leaders')}>👥 Phân công ({assignments.length})</button>
                 <button type="button" className={activeTab === 'attendance' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('attendance')}>📅 Điểm danh ({todayAbsentRows.length})</button>
                 <button type="button" className={activeTab === 'ranking' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('ranking')}>🏆 Thi đua</button>
+                <button type="button" className={activeTab === 'feedbacks' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('feedbacks')}>💬 Ý kiến HS &amp; PH ({unresolvedFeedbackCount})</button>
               </>
             )}
           </div>
@@ -1681,57 +1699,6 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             </div>
           )}
 
-          {/* HỘP THƯ Ý KIẾN TỪ HỌC SINH & PHỤ HUYNH */}
-          {activeClass && feedbacks.length > 0 && (
-            <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>
-              <h3 style={{ margin: '0 0 12px' }}>
-                💬 Ý kiến từ Học sinh &amp; Phụ huynh ({feedbacks.filter((f) => !f.is_resolved).length} chưa xử lý / {feedbacks.length} tổng)
-              </h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {feedbacks.map((fb) => {
-                  const st = getStudentInfo(fb.student_id)
-                  return (
-                    <div
-                      key={fb.id}
-                      style={{
-                        background: fb.is_resolved ? '#f8fafc' : '#f0f9ff',
-                        border: '1px solid #bae6fd',
-                        borderRadius: '8px',
-                        padding: '10px 12px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '12px',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ fontSize: '13.5px' }}>
-                        <strong>{fb.sender_role}</strong> của <strong>{st?.full_name || `HS #${fb.student_id}`}</strong>
-                        {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · <span>{formatVNDate(fb.feedback_date)}</span>
-                        <div style={{ marginTop: '4px', color: '#0f172a' }}>{fb.message}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFeedbackResolved(fb)}
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: '7px',
-                          border: '1px solid #cbd5e1',
-                          background: '#ffffff',
-                          cursor: 'pointer',
-                          fontSize: '12.5px',
-                          fontWeight: 600,
-                        }}
-                      >
-                        {fb.is_resolved ? '✓ Đã xử lý' : 'Đánh dấu đã xử lý'}
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
           <div className="dashboard-grid">
             <button type="button" className="dashboard-card clickable" onClick={() => setActiveTab('classes')}>
               <span className="card-icon">🏫</span>
@@ -1776,10 +1743,102 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                   <p>Bảng xếp hạng {groupCount} tổ &amp; điểm cá nhân ({scoreLogs.length} lượt chấm)</p>
                   <span className="badge-open">Xem xếp hạng →</span>
                 </button>
+
+                <button type="button" className="dashboard-card clickable" onClick={() => setActiveTab('feedbacks')}>
+                  <span className="card-icon">💬</span>
+                  <h3>Ý kiến HS &amp; PH</h3>
+                  <p>
+                    {feedbacks.length === 0
+                      ? 'Chưa có ý kiến nào từ phụ huynh / học sinh'
+                      : `${unresolvedFeedbackCount} chưa xử lý / ${feedbacks.length} tổng ý kiến`}
+                  </p>
+                  <span className="badge-open">Xem ý kiến →</span>
+                </button>
               </>
             )}
           </div>
         </>
+      )}
+
+      {activeTab === 'feedbacks' && activeClass && (
+        <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>
+          <div className="sub-nav" style={{ marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0 }}>💬 Ý kiến từ Học sinh &amp; Phụ huynh – Lớp {currentClassName} ({currentSchoolYear})</h2>
+              <p className="subtitle" style={{ margin: '4px 0 0' }}>
+                Tổng: <strong>{feedbacks.length}</strong> ý kiến · Chưa xử lý: <strong style={{ color: '#0369a1' }}>{unresolvedFeedbackCount}</strong>
+              </p>
+            </div>
+            <div className="filter-bar" style={{ margin: 0 }}>
+              <button type="button" className={feedbackFilter === 'ALL' ? 'filter-btn active' : 'filter-btn'} onClick={() => setFeedbackFilter('ALL')}>
+                Tất cả ({feedbacks.length})
+              </button>
+              <button type="button" className={feedbackFilter === 'UNRESOLVED' ? 'filter-btn active' : 'filter-btn'} onClick={() => setFeedbackFilter('UNRESOLVED')}>
+                Chưa xử lý ({unresolvedFeedbackCount})
+              </button>
+              <button type="button" className={feedbackFilter === 'RESOLVED' ? 'filter-btn active' : 'filter-btn'} onClick={() => setFeedbackFilter('RESOLVED')}>
+                Đã xử lý ({feedbacks.length - unresolvedFeedbackCount})
+              </button>
+            </div>
+          </div>
+
+          {displayedFeedbacks.length === 0 ? (
+            <div className="empty-cell" style={{ padding: '24px' }}>
+              Chưa có ý kiến nào trong mục này.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {displayedFeedbacks.map((fb) => {
+                const st = getStudentInfo(fb.student_id)
+                return (
+                  <div
+                    key={fb.id}
+                    style={{
+                      background: fb.is_resolved ? '#f8fafc' : '#f0f9ff',
+                      border: fb.is_resolved ? '1px solid #e2e8f0' : '1px solid #7dd3fc',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ fontSize: '14px', flex: 1, minWidth: '240px' }}>
+                      <div>
+                        <strong>{fb.sender_role}</strong> của <strong>{st?.full_name || `HS #${fb.student_id}`}</strong>
+                        {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · <span style={{ color: '#64748b' }}>{formatVNDate(fb.feedback_date)}</span>
+                      </div>
+                      <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap' }}>{fb.message}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFeedbackResolved(fb)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          background: fb.is_resolved ? '#dcfce7' : '#ffffff',
+                          color: fb.is_resolved ? '#15803d' : '#0369a1',
+                          cursor: 'pointer',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {fb.is_resolved ? '✓ Đã xử lý' : 'Đánh dấu đã xử lý'}
+                      </button>
+                      <button type="button" className="danger-link" onClick={() => handleDeleteFeedback(fb)}>
+                        Xóa
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'attendance' && activeClass && (
