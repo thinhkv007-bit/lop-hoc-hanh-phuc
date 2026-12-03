@@ -1250,7 +1250,13 @@ function App() {
       </main>
 
       <footer className="footer">
-        LỚP HỌC HẠNH PHÚC © {activeClassInfo.school_year || sharedClassInfo?.school_year || '2026–2027'}
+        {(() => {
+          const now = new Date()
+          const y = now.getFullYear()
+          const autoSchoolYear = now.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`
+          const displayYear = activeClassInfo.school_year || sharedClassInfo?.school_year || autoSchoolYear
+          return `LỚP HỌC HẠNH PHÚC © ${displayYear}`
+        })()}
       </footer>
     </div>
   )
