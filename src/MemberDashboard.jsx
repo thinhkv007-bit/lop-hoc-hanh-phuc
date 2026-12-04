@@ -15,17 +15,33 @@ function toLocalYMD(date = new Date()) {
   return `${y}-${m}-${d}`
 }
 
-export default function MemberDashboard({ classInfo, onBack }) {
-  const [resolvedClassInfo, setResolvedClassInfo] = useState(classInfo || null)
-  const [students, setStudents] = useState([])
-  const [selectedStudentId, setSelectedStudentId] = useState('')
-  const [passwordInput, setPasswordInput] = useState('')
-  const [isUnlocked, setIsUnlocked] = useState(false)
-  const [loadingList, setLoadingList] = useState(true)
+export default function MemberDashboard({
+  memberData,
+  classInfo,
+  onBack,
+  onRefresh,
+  isRefreshing = false,
+}) {
+  const initialClass = memberData?.classInfo || classInfo || {}
+  const initialStudent = memberData?.student || null
+  const initialCode = String(
+    memberData?.classCode || initialClass?.class_code || ''
+  )
+    .trim()
+    .toUpperCase()
+  const initialPassword = String(memberData?.password || '').trim()
+
+  const [students, setStudents] = useState(initialStudent ? [initialStudent] : [])
+  const [selectedStudentId, setSelectedStudentId] = useState(
+    initialStudent?.id ? String(initialStudent.id) : ''
+  )
+  const [passwordInput, setPasswordInput] = useState(initialPassword)
+  const [isUnlocked, setIsUnlocked] = useState(Boolean(initialStudent && initialCode))
+  const [loadingList, setLoadingList] = useState(false)
   const [isVerifying, setIsVerifying] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
-  const [scoreLogs, setScoreLogs] = useState([])
+  const [scoreLogs, setScoreLogs] = useState(memberData?.logs || [])
   const [attendanceLogs, setAttendanceLogs] = useState([])
   const [criteriaMap, setCriteriaMap] = useState({})
   const [feedbacks, setFeedbacks] = useState([])
@@ -48,93 +64,87 @@ export default function MemberDashboard({ classInfo, onBack }) {
   const [isChangingPwd, setIsChangingPwd] = useState(false)
 
   useEffect(() => {
-    setResolvedClassInfo((prev) => ({ ...(prev || {}), ...(classInfo || {}) }))
-  }, [classInfo])
+    if (memberData?.logs) {
+      setScoreLogs(memberData.logs)
+    }
+    if (memberData?.student) {
+      setStudents([memberData.student])
+      setSelectedStudentId(String(memberData.student.id))
+      setIsUnlocked(true)
+    }
+    if (memberData?.password) {
+      setPasswordInput(memberData.password)
+    }
+  }, [memberData])
 
   useEffect(() => {
     let active = true
-    async function loadPublicStudents() {
+    async function initPortal() {
+      if (!initialCode) {
+        if (active) {
+          setLoadingList(false)
+          setErrorMsg('Không tìm thấy mã lớp. Hãy nhập Mã lớp ở trang chủ hoặc bấm "← Về trang chọn cổng".')
+        }
+        return
+      }
+
       setLoadingList(true)
       setErrorMsg('')
       try {
-        let currentInfo = classInfo || resolvedClassInfo || {}
-        let code = String(currentInfo?.class_code || '').trim()
-
-        if (!code) {
-          const { data: activeClassRes } = await supabase.rpc('get_active_class_public')
-          const fetchedClass = activeClassRes?.class || activeClassRes || null
-          code = String(fetchedClass?.class_code || '').trim()
-          if (fetchedClass && active) {
-            currentInfo = { ...currentInfo, ...fetchedClass }
-            setResolvedClassInfo(currentInfo)
-          }
-        }
-
-        if (!code) {
-          if (active) {
-            setErrorMsg('Không tìm thấy mã lớp. Hãy mở link có dạng /?lop=MA_LOP hoặc bấm "← Về trang chọn cổng".')
-          }
-          return
-        }
-
-        const { data, error } = await supabase.rpc('get_class_students_public', {
-          p_class_code: code,
+        const { data: listData, error: listErr } = await supabase.rpc('get_class_students_by_code_public', {
+          p_class_code: initialCode,
         })
-        if (error) throw error
-        if (!data?.ok) {
-          if (active) setErrorMsg(data?.error || 'Không tải được danh sách học sinh.')
-          return
-        }
-        const list = data.students || []
-        if (active) {
-          setStudents(list)
-          if (list.length > 0 && !selectedStudentId) {
-            setSelectedStudentId(String(list[0].id))
+        if (!listErr && Array.isArray(listData) && listData.length > 0 && active) {
+          setStudents(listData)
+          if (!selectedStudentId) {
+            setSelectedStudentId(String(listData[0].id))
           }
+        }
+
+        if (initialStudent?.id && initialPassword) {
+          await loadMemberPrivateData(initialStudent.id, initialPassword, active)
         }
       } catch (err) {
-        if (active) setErrorMsg('Lỗi tải danh sách: ' + (err.message || 'Vui lòng thử lại.'))
+        if (active) setErrorMsg('Lỗi tải dữ liệu: ' + (err.message || 'Vui lòng thử lại.'))
       } finally {
         if (active) setLoadingList(false)
       }
     }
-    loadPublicStudents()
+    initPortal()
     return () => {
       active = false
     }
-  }, [classInfo?.class_code])
+  }, [initialCode, initialStudent?.id])
 
-  const effectiveClassInfo = resolvedClassInfo || classInfo || {}
-  const effectiveClassCode = String(effectiveClassInfo?.class_code || '').trim()
-
-  async function loadMemberPrivateData(studentId, pwd) {
-    const { data, error } = await supabase.rpc('get_student_portal_data', {
-      p_class_code: effectiveClassCode,
+  async function loadMemberPrivateData(studentId, pwd, active = true) {
+    const { data, error } = await supabase.rpc('get_member_score_report_by_code', {
+      p_class_code: initialCode,
       p_student_id: Number(studentId),
       p_password: pwd,
     })
     if (error) throw error
     if (!data?.ok) throw new Error(data?.error || 'Mật khẩu chưa đúng.')
 
-    setScoreLogs(data.score_logs || [])
-    setAttendanceLogs(data.attendance_logs || [])
-    setFeedbacks(data.feedbacks || [])
+    if (!active) return
+    if (data.logs) setScoreLogs(data.logs)
+    if (data.attendance_logs) setAttendanceLogs(data.attendance_logs)
+    if (data.feedbacks) setFeedbacks(data.feedbacks)
 
-    const cMap = {}
-    for (const c of data.criteria || []) {
-      cMap[c.id] = c.criterion_name
+    if (data.criteria) {
+      const cMap = {}
+      for (const c of data.criteria) {
+        cMap[c.id] = c.criterion_name
+      }
+      setCriteriaMap(cMap)
     }
-    setCriteriaMap(cMap)
 
     const { data: leaveRes, error: leaveErr } = await supabase.rpc('get_student_leave_requests_member', {
-      p_class_code: effectiveClassCode,
+      p_class_code: initialCode,
       p_student_id: Number(studentId),
       p_password: pwd,
     })
-    if (!leaveErr && leaveRes?.ok) {
+    if (!leaveErr && leaveRes?.ok && active) {
       setLeaveRequests(leaveRes.requests || [])
-    } else {
-      setLeaveRequests([])
     }
   }
 
@@ -145,7 +155,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setErrorMsg('')
     setStatusBanner('')
     try {
-      await loadMemberPrivateData(selectedStudentId, passwordInput.trim())
+      await loadMemberPrivateData(selectedStudentId, passwordInput.trim(), true)
       setIsUnlocked(true)
       setShowChangePwdBox(false)
       setNewMemberPwd('')
@@ -165,7 +175,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setErrorMsg('')
     try {
       const { data, error } = await supabase.rpc('submit_leave_request_member', {
-        p_class_code: effectiveClassCode,
+        p_class_code: initialCode,
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
         p_leave_date: leaveDate,
@@ -198,7 +208,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setErrorMsg('')
     try {
       const { data, error } = await supabase.rpc('submit_member_feedback', {
-        p_class_code: effectiveClassCode,
+        p_class_code: initialCode,
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
         p_sender_role: senderRole,
@@ -234,7 +244,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setIsChangingPwd(true)
     try {
       const { data, error } = await supabase.rpc('change_student_member_password', {
-        p_class_code: effectiveClassCode,
+        p_class_code: initialCode,
         p_student_id: Number(selectedStudentId),
         p_current_password: passwordInput.trim(),
         p_new_password: newMemberPwd.trim(),
@@ -256,9 +266,14 @@ export default function MemberDashboard({ classInfo, onBack }) {
     }
   }
 
-  const selectedStudent = students.find((s) => String(s.id) === String(selectedStudentId)) || null
-  const plusPoints = scoreLogs.filter((l) => Number(l.total_points) > 0).reduce((s, l) => s + Number(l.total_points), 0)
-  const minusPoints = scoreLogs.filter((l) => Number(l.total_points) < 0).reduce((s, l) => s + Number(l.total_points), 0)
+  const selectedStudent =
+    initialStudent || students.find((s) => String(s.id) === String(selectedStudentId)) || null
+  const plusPoints = scoreLogs
+    .filter((l) => Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))) > 0)
+    .reduce((s, l) => s + Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))), 0)
+  const minusPoints = scoreLogs
+    .filter((l) => Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))) < 0)
+    .reduce((s, l) => s + Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))), 0)
   const totalPoints = plusPoints + minusPoints
   const absentRows = attendanceLogs.filter((a) => a.status === 'P' || a.status === 'K')
   const pCount = absentRows.filter((a) => a.status === 'P').length
@@ -275,15 +290,34 @@ export default function MemberDashboard({ classInfo, onBack }) {
       <div className="sub-nav" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
         <div>
           <h2 style={{ margin: 0 }}>
-            🎒 Cổng Thành viên – Lớp {effectiveClassInfo?.name || ''} ({effectiveClassInfo?.school_year || '2026-2027'})
+            🎒 Cổng Thành viên – Lớp {initialClass?.name || ''} ({initialClass?.school_year || '2026-2027'})
           </h2>
           <p className="subtitle" style={{ margin: '4px 0 0' }}>
             Xem điểm rèn luyện, chuyên cần, xin phép nghỉ học &amp; trao đổi với GVCN
           </p>
         </div>
-        <button type="button" className="nav-back-btn" onClick={onBack}>
-          ← Về trang chọn cổng
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {onRefresh && (
+            <button
+              type="button"
+              className="nav-back-btn"
+              onClick={async () => {
+                await onRefresh()
+                if (selectedStudentId && passwordInput.trim()) {
+                  await loadMemberPrivateData(selectedStudentId, passwordInput.trim(), true).catch(() => {})
+                }
+              }}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? 'Đang tải...' : '🔄 Tải lại'}
+            </button>
+          )}
+          {onBack && (
+            <button type="button" className="nav-back-btn" onClick={onBack}>
+              ← Về trang chọn cổng
+            </button>
+          )}
+        </div>
       </div>
 
       {errorMsg && <div className="status-banner">{errorMsg}</div>}
@@ -295,9 +329,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
           {loadingList ? (
             <div style={{ color: '#64748b', padding: '12px 0' }}>Đang tải danh sách học sinh...</div>
           ) : students.length === 0 ? (
-            <div style={{ color: '#64748b', padding: '12px 0' }}>
-              Chưa có danh sách học sinh để hiển thị.
-            </div>
+            <div style={{ color: '#64748b', padding: '12px 0' }}>Chưa có danh sách học sinh để hiển thị.</div>
           ) : (
             <form onSubmit={handleUnlock} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <label style={{ fontWeight: 600, fontSize: '14px' }}>Học sinh</label>
@@ -358,17 +390,6 @@ export default function MemberDashboard({ classInfo, onBack }) {
                   onClick={() => setShowChangePwdBox((prev) => !prev)}
                 >
                   🔑 Đổi mật khẩu
-                </button>
-                <button
-                  type="button"
-                  className="nav-back-btn"
-                  onClick={() => {
-                    setIsUnlocked(false)
-                    setPasswordInput('')
-                    setShowLeaveForm(false)
-                  }}
-                >
-                  Đổi HS / Khóa lại
                 </button>
               </div>
             </div>
@@ -509,19 +530,22 @@ export default function MemberDashboard({ classInfo, onBack }) {
                   {scoreLogs.length === 0 ? (
                     <tr><td colSpan="5" className="empty-cell">Chưa có lượt chấm điểm nào.</td></tr>
                   ) : (
-                    scoreLogs.map((l) => (
-                      <tr key={l.id}>
-                        <td>{formatVNDate(l.score_date)}</td>
-                        <td>{criteriaMap[l.criterion_id] || `Tiêu chí #${l.criterion_id}`}</td>
-                        <td>{l.quantity}</td>
-                        <td>
-                          <span className={Number(l.total_points) >= 0 ? 'point-plus' : 'point-minus'}>
-                            {Number(l.total_points) > 0 ? `+${l.total_points}` : l.total_points}
-                          </span>
-                        </td>
-                        <td>{l.note || '—'}</td>
-                      </tr>
-                    ))
+                    scoreLogs.map((l) => {
+                      const pts = Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0)))
+                      return (
+                        <tr key={l.id}>
+                          <td>{formatVNDate(l.score_date)}</td>
+                          <td>{l.criterion_name || criteriaMap[l.criterion_id] || `Tiêu chí #${l.criterion_id}`}</td>
+                          <td>{l.quantity}</td>
+                          <td>
+                            <span className={pts >= 0 ? 'point-plus' : 'point-minus'}>
+                              {pts > 0 ? `+${pts}` : pts}
+                            </span>
+                          </td>
+                          <td>{l.note || '—'}</td>
+                        </tr>
+                      )
+                    })
                   )}
                 </tbody>
               </table>
