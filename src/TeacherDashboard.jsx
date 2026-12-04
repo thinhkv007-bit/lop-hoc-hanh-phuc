@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx'
 import { createClient } from '@supabase/supabase-js'
 import { supabase } from './supabaseClient'
 
+const MAX_ANN_IMAGES = 4
+
 const SCHOOL_YEAR_OPTIONS = [
   '2025-2026', '2026-2027', '2027-2028', '2028-2029', '2029-2030',
   '2030-2031', '2031-2032', '2032-2033', '2033-2034', '2034-2035',
@@ -108,6 +110,29 @@ async function compressImageToCompactDataUrl(file, maxBytes = 500 * 1024) {
   return out
 }
 
+function parseAnnouncementImages(imageUrlField) {
+  if (!imageUrlField) return []
+  const raw = String(imageUrlField).trim()
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        return parsed.filter((u) => typeof u === 'string' && u.trim()).slice(0, MAX_ANN_IMAGES)
+      }
+    } catch {
+      // Fallback sang chuỗi đơn
+    }
+  }
+  return [raw]
+}
+
+function serializeAnnouncementImages(urls) {
+  const cleanList = (urls || []).filter(Boolean).slice(0, MAX_ANN_IMAGES)
+  if (cleanList.length === 0) return null
+  if (cleanList.length === 1) return cleanList[0]
+  return JSON.stringify(cleanList)
+}
+
 function detectAnnouncementCategory(item) {
   const title = String(item?.title || '').trim()
   const upperTitle = title.toUpperCase()
@@ -177,7 +202,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [annCategoryInput, setAnnCategoryInput] = useState('NOTICE')
   const [annTitleInput, setAnnTitleInput] = useState('')
   const [annContentInput, setAnnContentInput] = useState('')
-  const [annImageDataUrl, setAnnImageDataUrl] = useState('')
+  const [annImageList, setAnnImageList] = useState([])
   const [annImageInfo, setAnnImageInfo] = useState('')
   const [annVideoUrlInput, setAnnVideoUrlInput] = useState('')
   const [annPinnedInput, setAnnPinnedInput] = useState(true)
@@ -188,7 +213,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [editAnnCategory, setEditAnnCategory] = useState('NOTICE')
   const [editAnnTitle, setEditAnnTitle] = useState('')
   const [editAnnContent, setEditAnnContent] = useState('')
-  const [editAnnImageDataUrl, setEditAnnImageDataUrl] = useState('')
+  const [editAnnImageList, setEditAnnImageList] = useState([])
   const [editAnnImageInfo, setEditAnnImageInfo] = useState('')
   const [editAnnVideoUrl, setEditAnnVideoUrl] = useState('')
   const [editAnnPinned, setEditAnnPinned] = useState(true)
@@ -208,57 +233,6 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [lockDateInput, setLockDateInput] = useState('')
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
   const [isSavingBanner, setIsSavingBanner] = useState(false)
-
-  async function handleUploadClassBanner(e) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || !activeClass) return
-    setIsSavingBanner(true)
-    setMessage('')
-    try {
-      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
-      const { data, error } = await supabase
-        .from('classes')
-        .update({ banner_url: compactUrl })
-        .eq('id', activeClass.id)
-        .select()
-        .single()
-      if (error) throw error
-      setActiveClass(data)
-      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
-      if (onActiveClassChange) onActiveClassChange(data)
-      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
-      setMessage(`Đã cập nhật hình nền Lớp ${data.name} (~${approxKB} KB) thành công!`)
-    } catch (err) {
-      setMessage('Không cập nhật được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
-    } finally {
-      setIsSavingBanner(false)
-    }
-  }
-
-  async function handleRemoveClassBanner() {
-    if (!activeClass?.banner_url) return
-    if (!window.confirm(`Xóa hình nền riêng của Lớp ${activeClass.name} và quay về màu xanh mặc định?`)) return
-    setIsSavingBanner(true)
-    setMessage('')
-    try {
-      const { data, error } = await supabase
-        .from('classes')
-        .update({ banner_url: null })
-        .eq('id', activeClass.id)
-        .select()
-        .single()
-      if (error) throw error
-      setActiveClass(data)
-      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
-      if (onActiveClassChange) onActiveClassChange(data)
-      setMessage(`Đã đưa hình nền Lớp ${data.name} về màu xanh mặc định.`)
-    } catch (err) {
-      setMessage('Không xóa được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
-    } finally {
-      setIsSavingBanner(false)
-    }
-  }
   const [isCloningCriteria, setIsCloningCriteria] = useState(false)
 
   const [attViewMode, setAttViewMode] = useState('DAY')
@@ -351,6 +325,57 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   useEffect(() => {
     if (students.length > 0 && !selectedParentStudentId) setSelectedParentStudentId(String(students[0].id))
   }, [students])
+
+  async function handleUploadClassBanner(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !activeClass) return
+    setIsSavingBanner(true)
+    setMessage('')
+    try {
+      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
+      const { data, error } = await supabase
+        .from('classes')
+        .update({ banner_url: compactUrl })
+        .eq('id', activeClass.id)
+        .select()
+        .single()
+      if (error) throw error
+      setActiveClass(data)
+      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+      if (onActiveClassChange) onActiveClassChange(data)
+      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
+      setMessage(`Đã cập nhật hình nền Lớp ${data.name} (~${approxKB} KB) thành công!`)
+    } catch (err) {
+      setMessage('Không cập nhật được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingBanner(false)
+    }
+  }
+
+  async function handleRemoveClassBanner() {
+    if (!activeClass?.banner_url) return
+    if (!window.confirm(`Xóa hình nền riêng của Lớp ${activeClass.name} và quay về màu xanh mặc định?`)) return
+    setIsSavingBanner(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('classes')
+        .update({ banner_url: null })
+        .eq('id', activeClass.id)
+        .select()
+        .single()
+      if (error) throw error
+      setActiveClass(data)
+      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+      if (onActiveClassChange) onActiveClassChange(data)
+      setMessage(`Đã đưa hình nền Lớp ${data.name} về màu xanh mặc định.`)
+    } catch (err) {
+      setMessage('Không xóa được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingBanner(false)
+    }
+  }
 
   async function loadInitialData(keepMessage = false) {
     setLoading(true)
@@ -464,21 +489,41 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   }
 
   async function handleSelectAnnouncementImage(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (files.length === 0) return
     setMessage('')
-    try {
-      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
-      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
-      setAnnImageDataUrl(compactUrl)
-      setAnnImageInfo(`Ảnh gọn: ~${approxKB} KB (tối đa 500 KB)`)
-    } catch (err) {
-      setAnnImageDataUrl('')
-      setAnnImageInfo('')
-      setMessage(err.message || 'Không xử lý được hình ảnh.')
-    } finally {
-      e.target.value = ''
+
+    const remainingSlots = MAX_ANN_IMAGES - annImageList.length
+    if (remainingSlots <= 0) {
+      setMessage(`Mỗi bài đăng tối đa ${MAX_ANN_IMAGES} ảnh gọn nhẹ. Hãy xóa bớt ảnh trước khi thêm mới.`)
+      return
     }
+
+    const batch = files.slice(0, remainingSlots)
+    try {
+      const compressed = []
+      let totalKB = 0
+      for (const f of batch) {
+        const compactUrl = await compressImageToCompactDataUrl(f, 500 * 1024)
+        compressed.push(compactUrl)
+        totalKB += Math.round((compactUrl.length * 0.75) / 1024)
+      }
+      const nextList = [...annImageList, ...compressed]
+      setAnnImageList(nextList)
+      setAnnImageInfo(`Đã chọn ${nextList.length}/${MAX_ANN_IMAGES} ảnh · thêm đợt này ~${totalKB} KB`)
+      if (files.length > remainingSlots) {
+        setMessage(`Chỉ nhận tối đa ${MAX_ANN_IMAGES} ảnh/bài, đã thêm ${batch.length} ảnh đầu tiên.`)
+      }
+    } catch (err) {
+      setMessage(err.message || 'Không xử lý được hình ảnh.')
+    }
+  }
+
+  function handleRemoveNewAnnImage(idxToRemove) {
+    const nextList = annImageList.filter((_, i) => i !== idxToRemove)
+    setAnnImageList(nextList)
+    setAnnImageInfo(nextList.length > 0 ? `Đang chọn ${nextList.length}/${MAX_ANN_IMAGES} ảnh gọn nhẹ` : '')
   }
 
   async function handleCreateAnnouncement(e) {
@@ -499,7 +544,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             class_id: activeClass.id,
             title: formattedTitle,
             content: cleanContent,
-            image_url: annImageDataUrl || null,
+            image_url: serializeAnnouncementImages(annImageList),
             video_url: cleanVideoUrl || null,
             is_pinned: Boolean(annPinnedInput),
             created_by: teacherId,
@@ -511,7 +556,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setAnnouncements((prev) => [data, ...prev])
       setAnnTitleInput('')
       setAnnContentInput('')
-      setAnnImageDataUrl('')
+      setAnnImageList([])
       setAnnImageInfo('')
       setAnnVideoUrlInput('')
       setAnnPinnedInput(true)
@@ -524,12 +569,13 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   }
 
   function handleStartEditAnnouncement(ann) {
+    const existingImgs = parseAnnouncementImages(ann.image_url)
     setEditingAnnouncementId(ann.id)
     setEditAnnCategory(detectAnnouncementCategory(ann))
     setEditAnnTitle(stripCategoryPrefix(ann.title))
     setEditAnnContent(ann.content || '')
-    setEditAnnImageDataUrl(ann.image_url || '')
-    setEditAnnImageInfo(ann.image_url ? 'Đang dùng ảnh hiện tại' : '')
+    setEditAnnImageList(existingImgs)
+    setEditAnnImageInfo(existingImgs.length > 0 ? `Đang dùng ${existingImgs.length}/${MAX_ANN_IMAGES} ảnh` : '')
     setEditAnnVideoUrl(ann.video_url || '')
     setEditAnnPinned(Boolean(ann.is_pinned))
     setMessage('')
@@ -539,25 +585,41 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setEditingAnnouncementId(null)
     setEditAnnTitle('')
     setEditAnnContent('')
-    setEditAnnImageDataUrl('')
+    setEditAnnImageList([])
     setEditAnnImageInfo('')
     setEditAnnVideoUrl('')
   }
 
   async function handleSelectEditAnnouncementImage(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (files.length === 0) return
     setMessage('')
+
+    const remainingSlots = MAX_ANN_IMAGES - editAnnImageList.length
+    if (remainingSlots <= 0) {
+      setMessage(`Mỗi bài đăng tối đa ${MAX_ANN_IMAGES} ảnh gọn nhẹ.`)
+      return
+    }
+
     try {
-      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
-      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
-      setEditAnnImageDataUrl(compactUrl)
-      setEditAnnImageInfo(`Ảnh mới gọn: ~${approxKB} KB (tối đa 500 KB)`)
+      const compressed = []
+      for (const f of files.slice(0, remainingSlots)) {
+        const compactUrl = await compressImageToCompactDataUrl(f, 500 * 1024)
+        compressed.push(compactUrl)
+      }
+      const nextList = [...editAnnImageList, ...compressed]
+      setEditAnnImageList(nextList)
+      setEditAnnImageInfo(`Đang có ${nextList.length}/${MAX_ANN_IMAGES} ảnh gọn nhẹ`)
     } catch (err) {
       setMessage(err.message || 'Không xử lý được hình ảnh.')
-    } finally {
-      e.target.value = ''
     }
+  }
+
+  function handleRemoveEditAnnImage(idxToRemove) {
+    const nextList = editAnnImageList.filter((_, i) => i !== idxToRemove)
+    setEditAnnImageList(nextList)
+    setEditAnnImageInfo(nextList.length > 0 ? `Đang có ${nextList.length}/${MAX_ANN_IMAGES} ảnh gọn nhẹ` : '')
   }
 
   async function handleSaveEditAnnouncement(e, ann) {
@@ -575,7 +637,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         .update({
           title: formattedTitle,
           content: cleanContent,
-          image_url: editAnnImageDataUrl || null,
+          image_url: serializeAnnouncementImages(editAnnImageList),
           video_url: cleanVideoUrl || null,
           is_pinned: Boolean(editAnnPinned),
         })
@@ -2275,7 +2337,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <button type="button" className="dashboard-card clickable" onClick={() => setActiveTab('announcements')}>
                   <span className="card-icon">📌</span>
                   <h3>Bảng tin của lớp</h3>
-                  <p>{announcements.length} bài đăng · Ảnh gọn (≤500KB), link video &amp; vinh danh</p>
+                  <p>{announcements.length} bài đăng · Tối đa {MAX_ANN_IMAGES} ảnh gọn/bài, link video &amp; vinh danh</p>
                   <span className="badge-open">Quản lý bảng tin →</span>
                 </button>
 
@@ -2299,7 +2361,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0f766e' }}>
           <h2 style={{ marginTop: 0 }}>📌 Quản lý Bảng tin của lớp {currentClassName} ({currentSchoolYear})</h2>
           <p className="subtitle" style={{ marginTop: '-6px', marginBottom: '14px' }}>
-            Phân loại Thông báo / Hoạt động, đăng ảnh gọn nhẹ (tự nén tối đa ~500 KB), link video, ghim hoặc chỉnh sửa bài bất cứ lúc nào.
+            Phân loại Thông báo / Hoạt động, tải tối đa {MAX_ANN_IMAGES} ảnh/bài (tự nén ≤500 KB/ảnh), link video, ghim hoặc chỉnh sửa bài bất cứ lúc nào.
           </p>
 
           <form onSubmit={handleCreateAnnouncement} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px', background: '#f8fafc', padding: '14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
@@ -2333,32 +2395,49 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
               <label className="nav-back-btn" style={{ cursor: 'pointer', display: 'inline-block' }}>
-                🖼️ Chọn ảnh gọn (tối đa ~500 KB)
-                <input type="file" accept="image/*" onChange={handleSelectAnnouncementImage} style={{ display: 'none' }} />
+                🖼️ Chọn ảnh gọn (tối đa {MAX_ANN_IMAGES} ảnh · ≤500 KB/ảnh)
+                <input type="file" accept="image/*" multiple onChange={handleSelectAnnouncementImage} style={{ display: 'none' }} />
               </label>
               {annImageInfo && (
                 <span style={{ fontSize: '13px', color: '#0f766e', fontWeight: 600 }}>
                   ✓ {annImageInfo}
                 </span>
               )}
-              {annImageDataUrl && (
+              {annImageList.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => { setAnnImageDataUrl(''); setAnnImageInfo('') }}
+                  onClick={() => { setAnnImageList([]); setAnnImageInfo('') }}
                   style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px' }}
                 >
-                  Bỏ ảnh
+                  Bỏ hết ảnh
                 </button>
               )}
             </div>
 
-            {annImageDataUrl && (
-              <div>
-                <img
-                  src={annImageDataUrl}
-                  alt="Xem trước"
-                  style={{ maxHeight: '160px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-                />
+            {annImageList.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                {annImageList.map((src, idx) => (
+                  <div key={`new-img-${idx}`} style={{ position: 'relative' }}>
+                    <img
+                      src={src}
+                      alt={`Ảnh xem trước ${idx + 1}`}
+                      style={{ width: '130px', height: '100px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'block' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveNewAnnImage(idx)}
+                      title="Xóa ảnh này"
+                      style={{
+                        position: 'absolute', top: '4px', right: '4px',
+                        width: '22px', height: '22px', borderRadius: '50%',
+                        border: 'none', background: 'rgba(185, 28, 28, 0.9)',
+                        color: '#fff', fontWeight: 700, fontSize: '12px', cursor: 'pointer',
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -2427,6 +2506,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 const isEditingThis = editingAnnouncementId === ann.id
                 const category = detectAnnouncementCategory(ann)
                 const heartCount = Number(ann.hearts_count) || 0
+                const itemImages = parseAnnouncementImages(ann.image_url)
 
                 return (
                   <div
@@ -2471,26 +2551,47 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
                         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
                           <label className="nav-back-btn" style={{ cursor: 'pointer', display: 'inline-block' }}>
-                            🖼️ Đổi ảnh gọn (≤ 500 KB)
-                            <input type="file" accept="image/*" onChange={handleSelectEditAnnouncementImage} style={{ display: 'none' }} />
+                            🖼️ Thêm ảnh gọn (tối đa {MAX_ANN_IMAGES} ảnh)
+                            <input type="file" accept="image/*" multiple onChange={handleSelectEditAnnouncementImage} style={{ display: 'none' }} />
                           </label>
                           {editAnnImageInfo && (
                             <span style={{ fontSize: '12.5px', color: '#0f766e', fontWeight: 600 }}>{editAnnImageInfo}</span>
                           )}
-                          {editAnnImageDataUrl && (
+                          {editAnnImageList.length > 0 && (
                             <button
                               type="button"
-                              onClick={() => { setEditAnnImageDataUrl(''); setEditAnnImageInfo('') }}
+                              onClick={() => { setEditAnnImageList([]); setEditAnnImageInfo('') }}
                               style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px' }}
                             >
-                              Xóa ảnh
+                              Xóa hết ảnh
                             </button>
                           )}
                         </div>
 
-                        {editAnnImageDataUrl && (
-                          <div>
-                            <img src={editAnnImageDataUrl} alt="Xem trước ảnh sửa" style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                        {editAnnImageList.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                            {editAnnImageList.map((src, idx) => (
+                              <div key={`edit-img-${idx}`} style={{ position: 'relative' }}>
+                                <img
+                                  src={src}
+                                  alt={`Xem trước ảnh sửa ${idx + 1}`}
+                                  style={{ width: '120px', height: '90px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'block' }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveEditAnnImage(idx)}
+                                  title="Xóa ảnh này"
+                                  style={{
+                                    position: 'absolute', top: '4px', right: '4px',
+                                    width: '20px', height: '20px', borderRadius: '50%',
+                                    border: 'none', background: 'rgba(185, 28, 28, 0.9)',
+                                    color: '#fff', fontWeight: 700, fontSize: '11px', cursor: 'pointer',
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
                           </div>
                         )}
 
@@ -2567,9 +2668,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           </div>
                         </div>
                         <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap', fontSize: '13.5px' }}>{ann.content}</div>
-                        {ann.image_url && (
-                          <div style={{ marginTop: '8px' }}>
-                            <img src={ann.image_url} alt={ann.title} style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                        {itemImages.length > 0 && (
+                          <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            {itemImages.map((src, i) => (
+                              <img
+                                key={`post-img-${ann.id}-${i}`}
+                                src={src}
+                                alt={`${ann.title} (${i + 1})`}
+                                style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #e2e8f0' }}
+                              />
+                            ))}
                           </div>
                         )}
                         {ann.video_url && (
@@ -2586,7 +2694,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           )}
         </div>
       )}
-{activeTab === 'feedbacks' && activeClass && (
+
+      {activeTab === 'feedbacks' && activeClass && (
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0f766e' }}>
           <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
             <div>
@@ -2677,6 +2786,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           )}
         </div>
       )}
+
       {activeTab === 'feedbacks' && activeClass && (
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>
           <div className="sub-nav" style={{ marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
