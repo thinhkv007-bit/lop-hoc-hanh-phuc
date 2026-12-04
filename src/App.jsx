@@ -77,6 +77,7 @@ function App() {
     school_year: '2026-2027',
     groups_count: 4,
     class_code: '',
+    banner_url: '',
   })
 
   async function resolveClassByCode(code, saveToStorage = true) {
@@ -298,7 +299,10 @@ function App() {
 
       setMemberSession({
         student: data.student,
-        classInfo: data.class_info,
+        classInfo: {
+          ...data.class_info,
+          banner_url: data.class_info?.banner_url || sharedClassInfo?.banner_url || '',
+        },
         logs: data.logs || [],
         password: memberPassword.trim(),
         classCode: cleanCode,
@@ -332,7 +336,10 @@ function App() {
       setMemberSession((prev) => ({
         ...prev,
         student: data.student,
-        classInfo: data.class_info,
+        classInfo: {
+          ...data.class_info,
+          banner_url: data.class_info?.banner_url || prev?.classInfo?.banner_url || '',
+        },
         logs: data.logs || [],
       }))
     } catch {
@@ -621,9 +628,24 @@ function App() {
     (s) => s.group_number === Number(memberGroup)
   )
 
+  // Chỉ áp dụng hình nền riêng của lớp đang mở; trang chung ngoài cùng (chưa chọn lớp) giữ nguyên màu xanh mặc định
+  const currentBannerUrl =
+    loggedInUser?.role === 'ADMIN'
+      ? activeClassInfo.banner_url || ''
+      : memberSession?.classInfo?.banner_url || sharedClassInfo?.banner_url || ''
+
+  const headerBannerStyle = currentBannerUrl
+    ? {
+        backgroundImage: `linear-gradient(rgba(15, 23, 42, 0.45), rgba(15, 23, 42, 0.55)), url(${currentBannerUrl})`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      }
+    : undefined
+
   return (
     <div className="app">
-      <header className="header">
+      <header className="header" style={headerBannerStyle}>
         <div className="school-icon">🏫</div>
         <h1>LỚP HỌC HẠNH PHÚC</h1>
         <p>Yêu thương – Tôn trọng – Trách nhiệm</p>
@@ -785,6 +807,7 @@ function App() {
                       school_year: '2026-2027',
                       groups_count: 4,
                       class_code: '',
+                      banner_url: '',
                     })
                     return
                   }
@@ -794,7 +817,11 @@ function App() {
                     school_year: cls.school_year || '2026-2027',
                     groups_count: cls.groups_count || 4,
                     class_code: cls.class_code || '',
+                    banner_url: cls.banner_url || '',
                   })
+                  if (sharedClassInfo && sharedClassInfo.class_code === cls.class_code) {
+                    setSharedClassInfo((prev) => (prev ? { ...prev, banner_url: cls.banner_url || '' } : prev))
+                  }
                 }}
               />
             ) : (

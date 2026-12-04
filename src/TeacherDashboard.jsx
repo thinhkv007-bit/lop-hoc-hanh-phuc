@@ -207,6 +207,58 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [checkUpdateDate, setCheckUpdateDate] = useState(() => toLocalYMD())
   const [lockDateInput, setLockDateInput] = useState('')
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
+  const [isSavingBanner, setIsSavingBanner] = useState(false)
+
+  async function handleUploadClassBanner(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !activeClass) return
+    setIsSavingBanner(true)
+    setMessage('')
+    try {
+      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
+      const { data, error } = await supabase
+        .from('classes')
+        .update({ banner_url: compactUrl })
+        .eq('id', activeClass.id)
+        .select()
+        .single()
+      if (error) throw error
+      setActiveClass(data)
+      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+      if (onActiveClassChange) onActiveClassChange(data)
+      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
+      setMessage(`Đã cập nhật hình nền Lớp ${data.name} (~${approxKB} KB) thành công!`)
+    } catch (err) {
+      setMessage('Không cập nhật được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingBanner(false)
+    }
+  }
+
+  async function handleRemoveClassBanner() {
+    if (!activeClass?.banner_url) return
+    if (!window.confirm(`Xóa hình nền riêng của Lớp ${activeClass.name} và quay về màu xanh mặc định?`)) return
+    setIsSavingBanner(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('classes')
+        .update({ banner_url: null })
+        .eq('id', activeClass.id)
+        .select()
+        .single()
+      if (error) throw error
+      setActiveClass(data)
+      setAllClasses((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+      if (onActiveClassChange) onActiveClassChange(data)
+      setMessage(`Đã đưa hình nền Lớp ${data.name} về màu xanh mặc định.`)
+    } catch (err) {
+      setMessage('Không xóa được hình nền: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingBanner(false)
+    }
+  }
   const [isCloningCriteria, setIsCloningCriteria] = useState(false)
 
   const [attViewMode, setAttViewMode] = useState('DAY')
@@ -2018,6 +2070,25 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <button type="button" className="nav-back-btn" onClick={() => setShowTeacherPasswordBox((prev) => !prev)}>🔑 Đổi mật khẩu GV</button>
+              {activeClass && (
+                <>
+                  <label className="nav-back-btn" style={{ cursor: isSavingBanner ? 'wait' : 'pointer', display: 'inline-block' }}>
+                    {isSavingBanner ? '⏳ Đang lưu ảnh...' : '🖼️ Đổi hình nền lớp'}
+                    <input type="file" accept="image/*" disabled={isSavingBanner} onChange={handleUploadClassBanner} style={{ display: 'none' }} />
+                  </label>
+                  {activeClass.banner_url && (
+                    <button
+                      type="button"
+                      className="nav-back-btn"
+                      disabled={isSavingBanner}
+                      onClick={handleRemoveClassBanner}
+                      style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                    >
+                      ✕ Xóa hình nền
+                    </button>
+                  )}
+                </>
+              )}
               {activeClass && currentClassCode && (
                 <button type="button" className="primary-btn" onClick={() => handleCopyClassLink(activeClass)}>🔗 Sao chép link gửi lớp</button>
               )}
