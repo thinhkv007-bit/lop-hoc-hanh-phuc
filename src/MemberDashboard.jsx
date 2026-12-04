@@ -22,6 +22,34 @@ function getLogPoints(log) {
   return (Number(log?.quantity) || 1) * (Number(log?.points_per_unit) || 0)
 }
 
+function getGraderLabel(log, userNameMap = {}) {
+  const directName =
+    log?.grader_name ||
+    log?.graded_by_name ||
+    log?.created_by_name ||
+    log?.recorder_name ||
+    log?.teacher_name ||
+    log?.leader_name ||
+    ''
+  if (String(directName).trim()) {
+    return String(directName).trim()
+  }
+
+  const uid = log?.graded_by || log?.created_by || log?.user_id || ''
+  if (uid && userNameMap[String(uid)]) {
+    return userNameMap[String(uid)]
+  }
+
+  if (log?.graded_by_role === 'ADMIN' || log?.role === 'ADMIN') {
+    return 'Giáo viên chủ nhiệm'
+  }
+  if (log?.graded_by_role === 'GROUP_LEADER' || log?.role === 'GROUP_LEADER') {
+    return 'Ban cán sự'
+  }
+
+  return 'Ban cán sự / GVCN'
+}
+
 export default function MemberDashboard({
   memberData,
   classInfo,
@@ -51,6 +79,7 @@ export default function MemberDashboard({
   const [scoreLogs, setScoreLogs] = useState(memberData?.logs || [])
   const [attendanceLogs, setAttendanceLogs] = useState([])
   const [criteriaMap, setCriteriaMap] = useState({})
+  const [userNameMap, setUserNameMap] = useState({})
   const [feedbacks, setFeedbacks] = useState([])
   const [leaveRequests, setLeaveRequests] = useState([])
 
@@ -167,6 +196,23 @@ export default function MemberDashboard({
         cMap[c.id] = c.criterion_name
       }
       setCriteriaMap(cMap)
+    }
+
+    const uMap = {}
+    const possibleLists = [data.profiles, data.leaders, data.graders, data.users]
+    for (const list of possibleLists) {
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          const idKey = item?.id || item?.user_id
+          const nameVal = item?.full_name || item?.name || item?.email
+          if (idKey && nameVal) {
+            uMap[String(idKey)] = String(nameVal)
+          }
+        }
+      }
+    }
+    if (Object.keys(uMap).length > 0) {
+      setUserNameMap((prev) => ({ ...prev, ...uMap }))
     }
 
     const { data: leaveRes, error: leaveErr } = await supabase.rpc('get_student_leave_requests_member', {
@@ -625,7 +671,7 @@ export default function MemberDashboard({
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
-                  <tr><th>Tiêu chí</th><th style={{ width: '75px' }}>SL</th><th style={{ width: '95px' }}>Điểm</th><th>Ghi chú</th></tr>
+                  <tr><th>Tiêu chí</th><th style={{ width: '75px' }}>SL</th><th style={{ width: '95px' }}>Điểm</th><th>Người chấm</th></tr>
                 </thead>
                 <tbody>
                   {dayLogs.length === 0 ? (
@@ -637,6 +683,7 @@ export default function MemberDashboard({
                   ) : (
                     dayLogs.map((l) => {
                       const pts = getLogPoints(l)
+                      const graderName = getGraderLabel(l, userNameMap)
                       return (
                         <tr key={l.id}>
                           <td><strong>{l.criterion_name || criteriaMap[l.criterion_id] || `Tiêu chí #${l.criterion_id}`}</strong></td>
@@ -646,7 +693,7 @@ export default function MemberDashboard({
                               {pts > 0 ? `+${pts}` : pts}
                             </span>
                           </td>
-                          <td>{l.note || '—'}</td>
+                          <td style={{ color: '#0369a1', fontWeight: 600 }}>{graderName}</td>
                         </tr>
                       )
                     })
