@@ -56,11 +56,11 @@ function parseSessionCount(sessionLabel) {
   return num >= 1 && num <= 5 ? num : 1
 }
 
-function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '', defaultClassName = '') {
+function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '') {
   const rawReason = String(lr?.reason || '')
   const lines = rawReason.split(/\r?\n/)
   let schoolName = ''
-  let className = defaultClassName
+  let className = ''
   let parentName = ''
   let studentName = defaultStudentName
   let reasonText = rawReason
@@ -92,7 +92,7 @@ function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '', defaultCl
 
   return {
     schoolName,
-    className: className || defaultClassName,
+    className,
     parentName,
     studentName: studentName || defaultStudentName,
     reasonText,
@@ -138,7 +138,7 @@ export default function MemberDashboard({
   const [editLeaveDate, setEditLeaveDate] = useState('')
   const [editSessionCount, setEditSessionCount] = useState(1)
   const [editSchoolName, setEditSchoolName] = useState('')
-  const [editClassName, setEditClassName] = useState(initialClass?.name || '')
+  const [editClassName, setEditClassName] = useState('')
   const [editParentName, setEditParentName] = useState('')
   const [editStudentName, setEditStudentName] = useState('')
   const [editLeaveReason, setEditLeaveReason] = useState('')
@@ -154,7 +154,7 @@ export default function MemberDashboard({
   const [showLeaveForm, setShowLeaveForm] = useState(false)
   const [sessionCount, setSessionCount] = useState(1)
   const [schoolNameInput, setSchoolNameInput] = useState('')
-  const [classNameInput, setClassNameInput] = useState(initialClass?.name || '')
+  const [classNameInput, setClassNameInput] = useState('')
   const [parentNameInput, setParentNameInput] = useState('')
   const [studentNameInput, setStudentNameInput] = useState(initialStudent?.full_name || '')
   const [leaveReason, setLeaveReason] = useState('')
@@ -188,10 +188,7 @@ export default function MemberDashboard({
     if (memberData?.password) {
       setPasswordInput(memberData.password)
     }
-    if (initialClass?.name && !classNameInput) {
-      setClassNameInput(initialClass.name)
-    }
-  }, [memberData, initialClass?.name, classNameInput])
+  }, [memberData])
 
   useEffect(() => {
     let active = true
@@ -408,11 +405,7 @@ export default function MemberDashboard({
   }
 
   function handleStartEditLeave(lr) {
-    const parsed = extractFormFieldsFromStoredLeave(
-      lr,
-      selectedStudent?.full_name || '',
-      initialClass?.name || ''
-    )
+    const parsed = extractFormFieldsFromStoredLeave(lr, selectedStudent?.full_name || '')
     setEditingLeaveId(lr.id)
     setEditLeaveDate(String(lr.leave_date || '').slice(0, 10) || toLocalYMD())
     setEditSessionCount(parseSessionCount(lr.session_label))
@@ -432,7 +425,7 @@ export default function MemberDashboard({
     setEditLeaveDate('')
     setEditSessionCount(1)
     setEditSchoolName('')
-    setEditClassName(initialClass?.name || '')
+    setEditClassName('')
     setEditParentName('')
     setEditStudentName('')
     setEditLeaveReason('')
@@ -737,7 +730,6 @@ export default function MemberDashboard({
                   style={{ background: '#0f766e' }}
                   onClick={() => {
                     setStudentNameInput((prev) => prev || selectedStudent?.full_name || '')
-                    setClassNameInput((prev) => prev || initialClass?.name || '')
                     setShowLeaveForm((prev) => !prev)
                   }}
                 >
