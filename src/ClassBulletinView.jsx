@@ -1,6 +1,26 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 
+const LIKED_POSTS_STORAGE_KEY = 'lhhp_liked_announcements_v1'
+
+function readLikedIdsFromStorage() {
+  try {
+    const raw = localStorage.getItem(LIKED_POSTS_STORAGE_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    return Array.isArray(arr) ? arr.map(Number) : []
+  } catch {
+    return []
+  }
+}
+
+function saveLikedIdsToStorage(ids) {
+  try {
+    localStorage.setItem(LIKED_POSTS_STORAGE_KEY, JSON.stringify(ids))
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn localStorage
+  }
+}
+
 function formatVNDate(ymd) {
   if (!ymd) return ''
   const clean = String(ymd).slice(0, 10)
@@ -21,13 +41,15 @@ function getYoutubeEmbedUrl(rawUrl) {
 }
 
 export default function ClassBulletinView({ classInfo, onBack }) {
-  const [period, setPeriod] = useState('WEEK') // 'WEEK' | 'MONTH' | 'SEM1' | 'SEM2'
+  const [period, setPeriod] = useState('WEEK')
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
   const [announcements, setAnnouncements] = useState([])
   const [topStudents, setTopStudents] = useState([])
   const [topGroups, setTopGroups] = useState([])
   const [rangeDates, setRangeDates] = useState({ start: '', end: '' })
+  const [likedIds, setLikedIds] = useState(() => readLikedIdsFromStorage())
+  const [pendingHeartIds, setPendingHeartIds] = useState([])
 
   useEffect(() => {
     let active = true
@@ -63,6 +85,56 @@ export default function ClassBulletinView({ classInfo, onBack }) {
     }
   }, [classInfo?.class_code, period])
 
+  async function handleToggleHeart(item) {
+    const postId = Number(item.id)
+    if (!classInfo?.class_code || pendingHeartIds.includes(postId)) return
+
+    const alreadyLiked = likedIds.includes(postId)
+    const delta = alreadyLiked ? -1 : 1
+    const prevCount = Number(item.hearts_count) || 0
+    const optimisticCount = Math.max(0, prevCount + delta)
+
+    const nextLiked = alreadyLiked
+      ? likedIds.filter((id) => id !== postId)
+      : [...likedIds, postId]
+
+    setLikedIds(nextLiked)
+    saveLikedIdsToStorage(nextLiked)
+    setAnnouncements((prev) =>
+      prev.map((ann) => (Number(ann.id) === postId ? { ...ann, hearts_count: optimisticCount } : ann))
+    )
+    setPendingHeartIds((prev) => [...prev, postId])
+
+    try {
+      const { data, error } = await supabase.rpc('toggle_announcement_heart_public', {
+        p_class_code: classInfo.class_code,
+        p_announcement_id: postId,
+        p_delta: delta,
+      })
+      if (error || !data?.ok) {
+        setLikedIds(likedIds)
+        saveLikedIdsToStorage(likedIds)
+        setAnnouncements((prev) =>
+          prev.map((ann) => (Number(ann.id) === postId ? { ...ann, hearts_count: prevCount } : ann))
+        )
+        return
+      }
+      setAnnouncements((prev) =>
+        prev.map((ann) =>
+          Number(ann.id) === postId ? { ...ann, hearts_count: Number(data.hearts_count) || 0 } : ann
+        )
+      )
+    } catch {
+      setLikedIds(likedIds)
+      saveLikedIdsToStorage(likedIds)
+      setAnnouncements((prev) =>
+        prev.map((ann) => (Number(ann.id) === postId ? { ...ann, hearts_count: prevCount } : ann))
+      )
+    } finally {
+      setPendingHeartIds((prev) => prev.filter((id) => id !== postId))
+    }
+  }
+
   const periodLabels = {
     WEEK: 'Tuần này',
     MONTH: 'Tháng này',
@@ -89,7 +161,6 @@ export default function ClassBulletinView({ classInfo, onBack }) {
 
       {errorMsg && <div className="status-banner">{errorMsg}</div>}
 
-      {/* VINH DANH TỔ & HỌC SINH THEO TUẦN / THÁNG / HỌC KÌ */}
       <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #f59e0b' }}>
         <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
@@ -206,7 +277,6 @@ export default function ClassBulletinView({ classInfo, onBack }) {
         )}
       </div>
 
-      {/* THÔNG BÁO & HOẠT ĐỘNG CỦA LỚP (ẢNH GỌN & LINK VIDEO) */}
       <div className="panel" style={{ borderLeft: '4px solid #0f766e' }}>
         <h3 style={{ marginTop: 0, color: '#0f766e' }}>
           📌 Thông báo &amp; Hoạt động của lớp ({announcements.length})
@@ -222,6 +292,10 @@ export default function ClassBulletinView({ classInfo, onBack }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {announcements.map((item) => {
               const ytEmbed = getYoutubeEmbedUrl(item.video_url)
+              const postId = Number(item.id)
+              const isLiked = likedIds.includes(postId)
+              const heartCount = Number(item.hearts_count) || 0
+
               return (
                 <article
                   key={item.id}
@@ -305,6 +379,60 @@ export default function ClassBulletinView({ classInfo, onBack }) {
                       )}
                     </div>
                   )}
+
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      paddingTop: '10px',
+                      borderTop: '1px dashed #e2e8f0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleHeart(item)}
+                      disabled={pendingHeartIds.includes(postId)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '6px 14px',
+                        borderRadius: '999px',
+                        border: isLiked ? '1px solid #fb7185' : '1px solid #cbd5e1',
+                        background: isLiked ? '#ffe4e6' : '#ffffff',
+                        color: isLiked ? '#be123c' : '#334155',
+                        fontWeight: 700,
+                        fontSize: '13.5px',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <span>{isLiked ? '❤️' : '🤍'}</span>
+                      <span>{isLiked ? 'Đã thả tim' : 'Thả tim'}</span>
+                      {heartCount > 0 && (
+                        <span
+                          style={{
+                            background: isLiked ? '#be123c' : '#e2e8f0',
+                            color: isLiked ? '#ffffff' : '#334155',
+                            borderRadius: '999px',
+                            padding: '1px 8px',
+                            fontSize: '12px',
+                          }}
+                        >
+                          {heartCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <span style={{ fontSize: '12.5px', color: '#64748b' }}>
+                      {heartCount === 0
+                        ? 'Hãy thả tim cổ vũ lớp nhé!'
+                        : `${heartCount} lượt yêu thích`}
+                    </span>
+                  </div>
                 </article>
               )
             })}
