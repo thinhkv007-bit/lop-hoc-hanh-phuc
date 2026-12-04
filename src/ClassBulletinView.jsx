@@ -2,6 +2,23 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 const LIKED_POSTS_STORAGE_KEY = 'lhhp_liked_announcements_v1'
+const MAX_BULLETIN_IMAGES = 4
+
+function parseBulletinImages(imageUrlField) {
+  if (!imageUrlField) return []
+  const raw = String(imageUrlField).trim()
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        return parsed.filter((u) => typeof u === 'string' && u.trim()).slice(0, MAX_BULLETIN_IMAGES)
+      }
+    } catch {
+      // Fallback sang chuỗi đơn
+    }
+  }
+  return [raw]
+}
 
 function readLikedIdsFromStorage() {
   try {
@@ -69,6 +86,7 @@ export default function ClassBulletinView({ classInfo, onBack }) {
   const [rangeDates, setRangeDates] = useState({ start: '', end: '' })
   const [likedIds, setLikedIds] = useState(() => readLikedIdsFromStorage())
   const [pendingHeartIds, setPendingHeartIds] = useState([])
+  const [lightboxImage, setLightboxImage] = useState(null)
 
   useEffect(() => {
     let active = true
@@ -388,6 +406,7 @@ export default function ClassBulletinView({ classInfo, onBack }) {
               const isLiked = likedIds.includes(postId)
               const heartCount = Number(item.hearts_count) || 0
               const category = detectPostCategory(item)
+              const images = parseBulletinImages(item.image_url)
 
               return (
                 <article
@@ -436,11 +455,12 @@ export default function ClassBulletinView({ classInfo, onBack }) {
                     {item.content}
                   </div>
 
-                  {item.image_url && (
+                  {images.length === 1 && (
                     <div style={{ marginTop: '12px' }}>
                       <img
-                        src={item.image_url}
+                        src={images[0]}
                         alt={item.title}
+                        onClick={() => setLightboxImage({ src: images[0], title: item.title })}
                         style={{
                           maxWidth: '100%',
                           maxHeight: '360px',
@@ -448,8 +468,39 @@ export default function ClassBulletinView({ classInfo, onBack }) {
                           objectFit: 'contain',
                           border: '1px solid #e2e8f0',
                           background: '#f8fafc',
+                          cursor: 'zoom-in',
                         }}
                       />
+                    </div>
+                  )}
+
+                  {images.length > 1 && (
+                    <div
+                      style={{
+                        marginTop: '12px',
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                        gap: '10px',
+                      }}
+                    >
+                      {images.map((src, idx) => (
+                        <img
+                          key={`bulletin-img-${item.id}-${idx}`}
+                          src={src}
+                          alt={`${item.title} - ảnh ${idx + 1}`}
+                          onClick={() => setLightboxImage({ src, title: `${item.title} (${idx + 1}/${images.length})` })}
+                          style={{
+                            width: '100%',
+                            height: '185px',
+                            borderRadius: '10px',
+                            objectFit: 'cover',
+                            border: '1px solid #e2e8f0',
+                            background: '#f8fafc',
+                            cursor: 'zoom-in',
+                            display: 'block',
+                          }}
+                        />
+                      ))}
                     </div>
                   )}
 
@@ -546,6 +597,64 @@ export default function ClassBulletinView({ classInfo, onBack }) {
           </div>
         )}
       </div>
+
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 9999,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '900px',
+              width: '100%',
+              background: '#ffffff',
+              borderRadius: '12px',
+              padding: '12px',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '10px' }}>
+              <strong style={{ fontSize: '14px', color: '#0f172a' }}>{lightboxImage.title}</strong>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ✕ Đóng
+              </button>
+            </div>
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.title}
+              style={{
+                width: '100%',
+                maxHeight: '78vh',
+                objectFit: 'contain',
+                borderRadius: '8px',
+                display: 'block',
+                background: '#0f172a',
+              }}
+            />
+          </div>
+        </div>
+      )}
     </section>
   )
 }
