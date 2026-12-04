@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 function formatVNDate(ymd) {
@@ -13,6 +13,13 @@ function toLocalYMD(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
+}
+
+function getLogPoints(log) {
+  if (log?.total_points !== undefined && log?.total_points !== null) {
+    return Number(log.total_points) || 0
+  }
+  return (Number(log?.quantity) || 1) * (Number(log?.points_per_unit) || 0)
 }
 
 export default function MemberDashboard({
@@ -46,6 +53,9 @@ export default function MemberDashboard({
   const [criteriaMap, setCriteriaMap] = useState({})
   const [feedbacks, setFeedbacks] = useState([])
   const [leaveRequests, setLeaveRequests] = useState([])
+
+  const [selectedScoreDate, setSelectedScoreDate] = useState('')
+  const [hasUserPickedDate, setHasUserPickedDate] = useState(false)
 
   const [showLeaveForm, setShowLeaveForm] = useState(false)
   const [leaveDate, setLeaveDate] = useState(() => toLocalYMD())
@@ -116,6 +126,27 @@ export default function MemberDashboard({
     }
   }, [initialCode, initialStudent?.id])
 
+  const scoredDatesDesc = useMemo(() => {
+    const dateSet = new Set()
+    for (const log of scoreLogs) {
+      const d = String(log?.score_date || '').slice(0, 10)
+      if (d) dateSet.add(d)
+    }
+    return Array.from(dateSet).sort((a, b) => b.localeCompare(a))
+  }, [scoreLogs])
+
+  const latestScoredDate = scoredDatesDesc[0] || ''
+
+  useEffect(() => {
+    if (!hasUserPickedDate) {
+      if (latestScoredDate && selectedScoreDate !== latestScoredDate) {
+        setSelectedScoreDate(latestScoredDate)
+      } else if (!latestScoredDate && !selectedScoreDate) {
+        setSelectedScoreDate(toLocalYMD())
+      }
+    }
+  }, [latestScoredDate, hasUserPickedDate, selectedScoreDate])
+
   async function loadMemberPrivateData(studentId, pwd, active = true) {
     const { data, error } = await supabase.rpc('get_member_score_report_by_code', {
       p_class_code: initialCode,
@@ -156,6 +187,7 @@ export default function MemberDashboard({
     setStatusBanner('')
     try {
       await loadMemberPrivateData(selectedStudentId, passwordInput.trim(), true)
+      setHasUserPickedDate(false)
       setIsUnlocked(true)
       setShowChangePwdBox(false)
       setNewMemberPwd('')
@@ -268,13 +300,24 @@ export default function MemberDashboard({
 
   const selectedStudent =
     initialStudent || students.find((s) => String(s.id) === String(selectedStudentId)) || null
+
   const plusPoints = scoreLogs
-    .filter((l) => Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))) > 0)
-    .reduce((s, l) => s + Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))), 0)
+    .filter((l) => getLogPoints(l) > 0)
+    .reduce((s, l) => s + getLogPoints(l), 0)
   const minusPoints = scoreLogs
-    .filter((l) => Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))) < 0)
-    .reduce((s, l) => s + Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0))), 0)
+    .filter((l) => getLogPoints(l) < 0)
+    .reduce((s, l) => s + getLogPoints(l), 0)
   const totalPoints = plusPoints + minusPoints
+
+  const activeScoreDate = selectedScoreDate || latestScoredDate || toLocalYMD()
+  const dayLogs = useMemo(
+    () => scoreLogs.filter((l) => String(l?.score_date || '').slice(0, 10) === activeScoreDate),
+    [scoreLogs, activeScoreDate]
+  )
+  const dayPlus = dayLogs.filter((l) => getLogPoints(l) > 0).reduce((s, l) => s + getLogPoints(l), 0)
+  const dayMinus = dayLogs.filter((l) => getLogPoints(l) < 0).reduce((s, l) => s + getLogPoints(l), 0)
+  const dayTotal = dayPlus + dayMinus
+
   const absentRows = attendanceLogs.filter((a) => a.status === 'P' || a.status === 'K')
   const pCount = absentRows.filter((a) => a.status === 'P').length
   const kCount = absentRows.filter((a) => a.status === 'K').length
@@ -293,7 +336,7 @@ export default function MemberDashboard({
             🎒 Cổng Thành viên – Lớp {initialClass?.name || ''} ({initialClass?.school_year || '2026-2027'})
           </h2>
           <p className="subtitle" style={{ margin: '4px 0 0' }}>
-            Xem điểm rèn luyện, chuyên cần, xin phép nghỉ học &amp; trao đổi với GVCN
+            Xem điểm rèn luyện theo ngày, chuyên cần, xin phép nghỉ học &amp; trao đổi với GVCN
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -302,6 +345,7 @@ export default function MemberDashboard({
               type="button"
               className="nav-back-btn"
               onClick={async () => {
+                setHasUserPickedDate(false)
                 await onRefresh()
                 if (selectedStudentId && passwordInput.trim()) {
                   await loadMemberPrivateData(selectedStudentId, passwordInput.trim(), true).catch(() => {})
@@ -371,8 +415,13 @@ export default function MemberDashboard({
                   🌟 {selectedStudent?.full_name} · Tổ {selectedStudent?.group_number}
                 </h3>
                 <div style={{ fontSize: '13.5px', color: '#475569', marginTop: '4px' }}>
-                  Tổng điểm: <strong style={{ color: totalPoints >= 0 ? '#15803d' : '#b91c1c' }}>{totalPoints > 0 ? `+${totalPoints}` : totalPoints}đ</strong>{' '}
-                  (Cộng +{plusPoints} · Trừ {minusPoints}) · Vắng: <strong style={{ color: '#0369a1' }}>P: {pCount}</strong> · <strong style={{ color: '#b91c1c' }}>K: {kCount}</strong>
+                  Tổng điểm toàn kỳ:{' '}
+                  <strong style={{ color: totalPoints >= 0 ? '#15803d' : '#b91c1c' }}>
+                    {totalPoints > 0 ? `+${totalPoints}` : totalPoints}đ
+                  </strong>{' '}
+                  (Cộng +{plusPoints} · Trừ {minusPoints}) · Vắng:{' '}
+                  <strong style={{ color: '#0369a1' }}>P: {pCount}</strong> ·{' '}
+                  <strong style={{ color: '#b91c1c' }}>K: {kCount}</strong>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -470,6 +519,143 @@ export default function MemberDashboard({
             )}
           </div>
 
+          <div className="panel" style={{ marginBottom: '18px', borderLeft: '4px solid #0284c7' }}>
+            <div className="sub-nav" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>
+                  ⭐ Điểm rèn luyện ngày {formatVNDate(activeScoreDate)}
+                  {latestScoredDate === activeScoreDate && latestScoredDate ? (
+                    <span
+                      style={{
+                        marginLeft: '8px',
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        background: '#e0f2fe',
+                        color: '#0369a1',
+                      }}
+                    >
+                      Mới nhất
+                    </span>
+                  ) : null}
+                </h3>
+                <div style={{ fontSize: '13.5px', color: '#475569', marginTop: '4px' }}>
+                  {dayLogs.length > 0 ? (
+                    <>
+                      Điểm ngày {formatVNDate(activeScoreDate)}:{' '}
+                      <strong style={{ color: dayTotal >= 0 ? '#15803d' : '#b91c1c' }}>
+                        {dayTotal > 0 ? `+${dayTotal}` : dayTotal}đ
+                      </strong>{' '}
+                      (Cộng +{dayPlus} · Trừ {dayMinus} · {dayLogs.length} lượt)
+                    </>
+                  ) : (
+                    <span style={{ color: '#b45309', fontWeight: 600 }}>
+                      Chưa chấm điểm cho ngày {formatVNDate(activeScoreDate)}.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>Chọn ngày:</label>
+                <input
+                  type="date"
+                  value={activeScoreDate}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      setHasUserPickedDate(true)
+                      setSelectedScoreDate(e.target.value)
+                    }
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #0284c7',
+                    background: '#ffffff',
+                    fontWeight: 600,
+                  }}
+                />
+                {latestScoredDate && activeScoreDate !== latestScoredDate && (
+                  <button
+                    type="button"
+                    className="nav-back-btn"
+                    onClick={() => {
+                      setHasUserPickedDate(false)
+                      setSelectedScoreDate(latestScoredDate)
+                    }}
+                  >
+                    Ngày mới nhất ({formatVNDate(latestScoredDate)})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {scoredDatesDesc.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <span style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 600 }}>Các ngày đã chấm:</span>
+                {scoredDatesDesc.map((d) => {
+                  const isSelected = d === activeScoreDate
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setHasUserPickedDate(true)
+                        setSelectedScoreDate(d)
+                      }}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: isSelected ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                        background: isSelected ? '#0284c7' : '#f8fafc',
+                        color: isSelected ? '#ffffff' : '#334155',
+                      }}
+                    >
+                      {formatVNDate(d)}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr><th>Tiêu chí</th><th style={{ width: '75px' }}>SL</th><th style={{ width: '95px' }}>Điểm</th><th>Ghi chú</th></tr>
+                </thead>
+                <tbody>
+                  {dayLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan="4" className="empty-cell">
+                        Chưa chấm điểm cho ngày {formatVNDate(activeScoreDate)}.
+                      </td>
+                    </tr>
+                  ) : (
+                    dayLogs.map((l) => {
+                      const pts = getLogPoints(l)
+                      return (
+                        <tr key={l.id}>
+                          <td><strong>{l.criterion_name || criteriaMap[l.criterion_id] || `Tiêu chí #${l.criterion_id}`}</strong></td>
+                          <td>{l.quantity}</td>
+                          <td>
+                            <span className={pts >= 0 ? 'point-plus' : 'point-minus'}>
+                              {pts > 0 ? `+${pts}` : pts}
+                            </span>
+                          </td>
+                          <td>{l.note || '—'}</td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div className="panel" style={{ marginBottom: '18px', borderLeft: '4px solid #0f766e' }}>
             <h3 style={{ marginTop: 0, color: '#0f766e' }}>📝 Đơn xin phép nghỉ học đã gửi ({leaveRequests.length})</h3>
             {leaveRequests.length === 0 ? (
@@ -517,39 +703,6 @@ export default function MemberDashboard({
                 })}
               </div>
             )}
-          </div>
-
-          <div className="panel" style={{ marginBottom: '18px' }}>
-            <h3 style={{ marginTop: 0 }}>⭐ Lịch sử chấm điểm rèn luyện ({scoreLogs.length} lượt)</h3>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr><th>Ngày</th><th>Tiêu chí</th><th>SL</th><th>Điểm</th><th>Ghi chú</th></tr>
-                </thead>
-                <tbody>
-                  {scoreLogs.length === 0 ? (
-                    <tr><td colSpan="5" className="empty-cell">Chưa có lượt chấm điểm nào.</td></tr>
-                  ) : (
-                    scoreLogs.map((l) => {
-                      const pts = Number(l.total_points ?? ((Number(l.quantity) || 1) * (Number(l.points_per_unit) || 0)))
-                      return (
-                        <tr key={l.id}>
-                          <td>{formatVNDate(l.score_date)}</td>
-                          <td>{l.criterion_name || criteriaMap[l.criterion_id] || `Tiêu chí #${l.criterion_id}`}</td>
-                          <td>{l.quantity}</td>
-                          <td>
-                            <span className={pts >= 0 ? 'point-plus' : 'point-minus'}>
-                              {pts > 0 ? `+${pts}` : pts}
-                            </span>
-                          </td>
-                          <td>{l.note || '—'}</td>
-                        </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
           </div>
 
           <div className="panel" style={{ marginBottom: '18px' }}>
