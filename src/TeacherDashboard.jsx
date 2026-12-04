@@ -195,6 +195,9 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [isUpdatingAnnouncement, setIsUpdatingAnnouncement] = useState(false)
   const [feedbacks, setFeedbacks] = useState([])
   const [feedbackFilter, setFeedbackFilter] = useState('ALL')
+  const [leaveRequests, setLeaveRequests] = useState([])
+  const [leaveFilter, setLeaveFilter] = useState('PENDING')
+  const [reviewingLeaveId, setReviewingLeaveId] = useState(null)
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
   const [replyDraftText, setReplyDraftText] = useState('')
   const [isSendingReply, setIsSendingReply] = useState(false)
@@ -389,6 +392,9 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         const { data: fbData } = await supabase
           .rpc('get_class_feedbacks_for_teacher', { p_class_id: classData.id })
         setFeedbacks(fbData || [])
+        const { data: leaveRes } = await supabase
+          .rpc('get_class_leave_requests_for_teacher', { p_class_id: classData.id })
+        setLeaveRequests(leaveRes?.ok ? leaveRes.requests || [] : [])
       } else {
         setStudents([])
         setScoreLogs([])
@@ -396,6 +402,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         setAssignments([])
         setAnnouncements([])
         setFeedbacks([])
+        setLeaveRequests([])
       }
     } catch (err) {
       setMessage('Không tải được dữ liệu: ' + (err.message || 'Lỗi không xác định'))
@@ -647,6 +654,44 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setReplyDraftText('')
     }
     setMessage('Đã xóa ý kiến.')
+  }
+
+  async function handleReviewLeaveRequest(reqItem, decision) {
+    setReviewingLeaveId(reqItem.id)
+    setMessage('')
+    try {
+      const { data, error } = await supabase.rpc('review_leave_request_by_teacher', {
+        p_request_id: Number(reqItem.id),
+        p_decision: decision,
+        p_teacher_note: decision === 'APPROVED' ? 'Đã duyệt – tự động khớp điểm danh P' : 'Chưa phù hợp',
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setMessage(data?.error || 'Không xử lý được đơn xin phép.')
+        return
+      }
+      const updated = data.request || { ...reqItem, status: decision }
+      setLeaveRequests((prev) => prev.map((r) => (r.id === reqItem.id ? updated : r)))
+
+      if (decision === 'APPROVED' && activeClass && students.length > 0) {
+        const studentIds = students.map((s) => s.id)
+        const { data: attData } = await supabase
+          .from('student_attendance_logs').select('*').in('student_id', studentIds)
+          .order('attendance_date', { ascending: false }).order('session_label', { ascending: true })
+        setAttendanceLogs(attData || [])
+      }
+
+      const st = getStudentInfo(reqItem.student_id)
+      setMessage(
+        decision === 'APPROVED'
+          ? `Đã duyệt đơn nghỉ ngày ${formatVNDate(reqItem.leave_date)} (${reqItem.session_label}) của "${st?.full_name || 'HS'}" và tự khớp điểm danh P!`
+          : `Đã đánh dấu Không duyệt đơn của "${st?.full_name || 'HS'}".`
+      )
+    } catch (err) {
+      setMessage('Lỗi duyệt đơn: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setReviewingLeaveId(null)
+    }
   }
 
   async function handleResetStudentPassword(student) {
@@ -2470,7 +2515,97 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           )}
         </div>
       )}
+{activeTab === 'feedbacks' && activeClass && (
+        <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0f766e' }}>
+          <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0 }}>📝 Đơn xin phép nghỉ học – Lớp {currentClassName} ({currentSchoolYear})</h2>
+              <p className="subtitle" style={{ margin: '4px 0 0' }}>
+                Bấm <strong>Duyệt</strong> sẽ tự động ghi nhận <strong>P (Vắng có phép)</strong> vào bảng điểm danh hôm đó.
+              </p>
+            </div>
+            <div className="filter-bar" style={{ margin: 0 }}>
+              <button type="button" className={leaveFilter === 'PENDING' ? 'filter-btn active' : 'filter-btn'} onClick={() => setLeaveFilter('PENDING')}>
+                Chờ duyệt ({leaveRequests.filter((r) => r.status === 'PENDING').length})
+              </button>
+              <button type="button" className={leaveFilter === 'ALL' ? 'filter-btn active' : 'filter-btn'} onClick={() => setLeaveFilter('ALL')}>
+                Tất cả ({leaveRequests.length})
+              </button>
+            </div>
+          </div>
 
+          {leaveRequests.filter((r) => (leaveFilter === 'PENDING' ? r.status === 'PENDING' : true)).length === 0 ? (
+            <div className="empty-cell" style={{ padding: '16px' }}>Không có đơn xin phép nào trong mục này.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {leaveRequests
+                .filter((r) => (leaveFilter === 'PENDING' ? r.status === 'PENDING' : true))
+                .map((reqItem) => {
+                  const st = getStudentInfo(reqItem.student_id)
+                  return (
+                    <div
+                      key={reqItem.id}
+                      style={{
+                        background: reqItem.status === 'PENDING' ? '#fffbeb' : '#f8fafc',
+                        border: reqItem.status === 'PENDING' ? '1px solid #fcd34d' : '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        padding: '12px 14px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ fontSize: '13.5px' }}>
+                        <div>
+                          <strong>{st?.full_name || `HS #${reqItem.student_id}`}</strong>
+                          {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · Nghỉ <strong>{formatVNDate(reqItem.leave_date)}</strong> · <strong>{reqItem.session_label}</strong>
+                        </div>
+                        <div style={{ marginTop: '4px', color: '#334155' }}>Lý do: {reqItem.reason}</div>
+                      </div>
+
+                      {reqItem.status === 'PENDING' ? (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            disabled={reviewingLeaveId === reqItem.id}
+                            onClick={() => handleReviewLeaveRequest(reqItem, 'APPROVED')}
+                            style={{ padding: '6px 12px', fontSize: '13px', background: '#16a34a' }}
+                          >
+                            ✓ Duyệt (khớp P)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingLeaveId === reqItem.id}
+                            onClick={() => handleReviewLeaveRequest(reqItem, 'REJECTED')}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #fca5a5', background: '#fee2e2', color: '#b91c1c', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+                          >
+                            ✕ Từ chối
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            background: reqItem.status === 'APPROVED' ? '#dcfce7' : '#fee2e2',
+                            color: reqItem.status === 'APPROVED' ? '#15803d' : '#b91c1c',
+                          }}
+                        >
+                          {reqItem.status === 'APPROVED' ? '✓ Đã duyệt (P)' : '✕ Đã từ chối'}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+            </div>
+          )}
+        </div>
+      )}
       {activeTab === 'feedbacks' && activeClass && (
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>
           <div className="sub-nav" style={{ marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
