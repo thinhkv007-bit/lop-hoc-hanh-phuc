@@ -16,6 +16,7 @@ function toLocalYMD(date = new Date()) {
 }
 
 export default function MemberDashboard({ classInfo, onBack }) {
+  const [resolvedClassInfo, setResolvedClassInfo] = useState(classInfo || null)
   const [students, setStudents] = useState([])
   const [selectedStudentId, setSelectedStudentId] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
@@ -47,14 +48,37 @@ export default function MemberDashboard({ classInfo, onBack }) {
   const [isChangingPwd, setIsChangingPwd] = useState(false)
 
   useEffect(() => {
+    setResolvedClassInfo((prev) => ({ ...(prev || {}), ...(classInfo || {}) }))
+  }, [classInfo])
+
+  useEffect(() => {
     let active = true
     async function loadPublicStudents() {
-      if (!classInfo?.class_code) return
       setLoadingList(true)
       setErrorMsg('')
       try {
+        let currentInfo = classInfo || resolvedClassInfo || {}
+        let code = String(currentInfo?.class_code || '').trim()
+
+        if (!code) {
+          const { data: activeClassRes } = await supabase.rpc('get_active_class_public')
+          const fetchedClass = activeClassRes?.class || activeClassRes || null
+          code = String(fetchedClass?.class_code || '').trim()
+          if (fetchedClass && active) {
+            currentInfo = { ...currentInfo, ...fetchedClass }
+            setResolvedClassInfo(currentInfo)
+          }
+        }
+
+        if (!code) {
+          if (active) {
+            setErrorMsg('Không tìm thấy mã lớp. Hãy mở link có dạng /?lop=MA_LOP hoặc bấm "← Về trang chọn cổng".')
+          }
+          return
+        }
+
         const { data, error } = await supabase.rpc('get_class_students_public', {
-          p_class_code: classInfo.class_code,
+          p_class_code: code,
         })
         if (error) throw error
         if (!data?.ok) {
@@ -80,9 +104,12 @@ export default function MemberDashboard({ classInfo, onBack }) {
     }
   }, [classInfo?.class_code])
 
+  const effectiveClassInfo = resolvedClassInfo || classInfo || {}
+  const effectiveClassCode = String(effectiveClassInfo?.class_code || '').trim()
+
   async function loadMemberPrivateData(studentId, pwd) {
     const { data, error } = await supabase.rpc('get_student_portal_data', {
-      p_class_code: classInfo.class_code,
+      p_class_code: effectiveClassCode,
       p_student_id: Number(studentId),
       p_password: pwd,
     })
@@ -100,7 +127,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setCriteriaMap(cMap)
 
     const { data: leaveRes, error: leaveErr } = await supabase.rpc('get_student_leave_requests_member', {
-      p_class_code: classInfo.class_code,
+      p_class_code: effectiveClassCode,
       p_student_id: Number(studentId),
       p_password: pwd,
     })
@@ -138,7 +165,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setErrorMsg('')
     try {
       const { data, error } = await supabase.rpc('submit_leave_request_member', {
-        p_class_code: classInfo.class_code,
+        p_class_code: effectiveClassCode,
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
         p_leave_date: leaveDate,
@@ -171,7 +198,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setErrorMsg('')
     try {
       const { data, error } = await supabase.rpc('submit_member_feedback', {
-        p_class_code: classInfo.class_code,
+        p_class_code: effectiveClassCode,
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
         p_sender_role: senderRole,
@@ -207,7 +234,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
     setIsChangingPwd(true)
     try {
       const { data, error } = await supabase.rpc('change_student_member_password', {
-        p_class_code: classInfo.class_code,
+        p_class_code: effectiveClassCode,
         p_student_id: Number(selectedStudentId),
         p_current_password: passwordInput.trim(),
         p_new_password: newMemberPwd.trim(),
@@ -248,7 +275,7 @@ export default function MemberDashboard({ classInfo, onBack }) {
       <div className="sub-nav" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
         <div>
           <h2 style={{ margin: 0 }}>
-            🎒 Cổng Thành viên – Lớp {classInfo?.name || ''} ({classInfo?.school_year || '2026-2027'})
+            🎒 Cổng Thành viên – Lớp {effectiveClassInfo?.name || ''} ({effectiveClassInfo?.school_year || '2026-2027'})
           </h2>
           <p className="subtitle" style={{ margin: '4px 0 0' }}>
             Xem điểm rèn luyện, chuyên cần, xin phép nghỉ học &amp; trao đổi với GVCN
@@ -267,6 +294,10 @@ export default function MemberDashboard({ classInfo, onBack }) {
           <h3 style={{ marginTop: 0 }}>🔐 Chọn tên học sinh &amp; nhập mật khẩu</h3>
           {loadingList ? (
             <div style={{ color: '#64748b', padding: '12px 0' }}>Đang tải danh sách học sinh...</div>
+          ) : students.length === 0 ? (
+            <div style={{ color: '#64748b', padding: '12px 0' }}>
+              Chưa có danh sách học sinh để hiển thị.
+            </div>
           ) : (
             <form onSubmit={handleUnlock} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <label style={{ fontWeight: 600, fontSize: '14px' }}>Học sinh</label>
