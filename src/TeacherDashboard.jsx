@@ -108,6 +108,41 @@ async function compressImageToCompactDataUrl(file, maxBytes = 500 * 1024) {
   return out
 }
 
+function detectAnnouncementCategory(item) {
+  const title = String(item?.title || '').trim()
+  const upperTitle = title.toUpperCase()
+  if (upperTitle.startsWith('[THÔNG BÁO]') || upperTitle.startsWith('THÔNG BÁO')) {
+    return 'NOTICE'
+  }
+  if (
+    upperTitle.startsWith('[HOẠT ĐỘNG]') ||
+    upperTitle.startsWith('HOẠT ĐỘNG') ||
+    Boolean(item?.image_url) ||
+    Boolean(item?.video_url)
+  ) {
+    return 'ACTIVITY'
+  }
+  return 'NOTICE'
+}
+
+function stripCategoryPrefix(title) {
+  return String(title || '')
+    .replace(/^\[(THÔNG BÁO|HOẠT ĐỘNG)\]\s*/i, '')
+    .trim()
+}
+
+function applyCategoryPrefix(title, category) {
+  const clean = stripCategoryPrefix(title)
+  if (!clean) return ''
+  const upper = clean.toUpperCase()
+  if (category === 'ACTIVITY') {
+    if (upper.startsWith('HOẠT ĐỘNG')) return clean
+    return `[Hoạt động] ${clean}`
+  }
+  if (upper.startsWith('THÔNG BÁO')) return clean
+  return `[Thông báo] ${clean}`
+}
+
 function getCurrentWeekRange() {
   const now = new Date()
   const day = now.getDay()
@@ -139,6 +174,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [allProfiles, setAllProfiles] = useState([])
   const [assignments, setAssignments] = useState([])
   const [announcements, setAnnouncements] = useState([])
+  const [annCategoryInput, setAnnCategoryInput] = useState('NOTICE')
   const [annTitleInput, setAnnTitleInput] = useState('')
   const [annContentInput, setAnnContentInput] = useState('')
   const [annImageDataUrl, setAnnImageDataUrl] = useState('')
@@ -146,6 +182,17 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [annVideoUrlInput, setAnnVideoUrlInput] = useState('')
   const [annPinnedInput, setAnnPinnedInput] = useState(true)
   const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false)
+  const [annFilterCategory, setAnnFilterCategory] = useState('ALL')
+  const [annSortMode, setAnnSortMode] = useState('NEWEST')
+  const [editingAnnouncementId, setEditingAnnouncementId] = useState(null)
+  const [editAnnCategory, setEditAnnCategory] = useState('NOTICE')
+  const [editAnnTitle, setEditAnnTitle] = useState('')
+  const [editAnnContent, setEditAnnContent] = useState('')
+  const [editAnnImageDataUrl, setEditAnnImageDataUrl] = useState('')
+  const [editAnnImageInfo, setEditAnnImageInfo] = useState('')
+  const [editAnnVideoUrl, setEditAnnVideoUrl] = useState('')
+  const [editAnnPinned, setEditAnnPinned] = useState(true)
+  const [isUpdatingAnnouncement, setIsUpdatingAnnouncement] = useState(false)
   const [feedbacks, setFeedbacks] = useState([])
   const [feedbackFilter, setFeedbackFilter] = useState('ALL')
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
@@ -378,10 +425,10 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   async function handleCreateAnnouncement(e) {
     e.preventDefault()
     if (!activeClass) return
-    const cleanTitle = annTitleInput.trim()
+    const formattedTitle = applyCategoryPrefix(annTitleInput, annCategoryInput)
     const cleanContent = annContentInput.trim()
     const cleanVideoUrl = annVideoUrlInput.trim()
-    if (!cleanTitle || !cleanContent) return
+    if (!formattedTitle || !cleanContent) return
 
     setIsSavingAnnouncement(true)
     setMessage('')
@@ -391,7 +438,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         .insert([
           {
             class_id: activeClass.id,
-            title: cleanTitle,
+            title: formattedTitle,
             content: cleanContent,
             image_url: annImageDataUrl || null,
             video_url: cleanVideoUrl || null,
@@ -414,6 +461,78 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setMessage('Không đăng được bài: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsSavingAnnouncement(false)
+    }
+  }
+
+  function handleStartEditAnnouncement(ann) {
+    setEditingAnnouncementId(ann.id)
+    setEditAnnCategory(detectAnnouncementCategory(ann))
+    setEditAnnTitle(stripCategoryPrefix(ann.title))
+    setEditAnnContent(ann.content || '')
+    setEditAnnImageDataUrl(ann.image_url || '')
+    setEditAnnImageInfo(ann.image_url ? 'Đang dùng ảnh hiện tại' : '')
+    setEditAnnVideoUrl(ann.video_url || '')
+    setEditAnnPinned(Boolean(ann.is_pinned))
+    setMessage('')
+  }
+
+  function handleCancelEditAnnouncement() {
+    setEditingAnnouncementId(null)
+    setEditAnnTitle('')
+    setEditAnnContent('')
+    setEditAnnImageDataUrl('')
+    setEditAnnImageInfo('')
+    setEditAnnVideoUrl('')
+  }
+
+  async function handleSelectEditAnnouncementImage(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setMessage('')
+    try {
+      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
+      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
+      setEditAnnImageDataUrl(compactUrl)
+      setEditAnnImageInfo(`Ảnh mới gọn: ~${approxKB} KB (tối đa 500 KB)`)
+    } catch (err) {
+      setMessage(err.message || 'Không xử lý được hình ảnh.')
+    } finally {
+      e.target.value = ''
+    }
+  }
+
+  async function handleSaveEditAnnouncement(e, ann) {
+    e.preventDefault()
+    const formattedTitle = applyCategoryPrefix(editAnnTitle, editAnnCategory)
+    const cleanContent = editAnnContent.trim()
+    const cleanVideoUrl = editAnnVideoUrl.trim()
+    if (!formattedTitle || !cleanContent) return
+
+    setIsUpdatingAnnouncement(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('class_announcements')
+        .update({
+          title: formattedTitle,
+          content: cleanContent,
+          image_url: editAnnImageDataUrl || null,
+          video_url: cleanVideoUrl || null,
+          is_pinned: Boolean(editAnnPinned),
+        })
+        .eq('id', ann.id)
+        .select()
+        .single()
+      if (error) throw error
+      setAnnouncements((prev) =>
+        prev.map((item) => (item.id === ann.id ? data : item))
+      )
+      handleCancelEditAnnouncement()
+      setMessage('Đã cập nhật bài đăng thành công!')
+    } catch (err) {
+      setMessage('Không cập nhật được bài đăng: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsUpdatingAnnouncement(false)
     }
   }
 
@@ -445,6 +564,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       return
     }
     setAnnouncements((prev) => prev.filter((item) => item.id !== ann.id))
+    if (editingAnnouncementId === ann.id) handleCancelEditAnnouncement()
     setMessage('Đã xóa bài đăng.')
   }
 
@@ -1782,6 +1902,32 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setMessage(`Đã xuất file báo cáo Excel "${fileName}" (4 sheet) thành công!`)
   }
 
+  const annCounts = announcements.reduce(
+    (acc, item) => {
+      acc.all += 1
+      if (detectAnnouncementCategory(item) === 'ACTIVITY') acc.activity += 1
+      else acc.notice += 1
+      return acc
+    },
+    { all: 0, notice: 0, activity: 0 }
+  )
+
+  const displayedAnnouncements = announcements
+    .filter((item) => {
+      if (annFilterCategory === 'ALL') return true
+      return detectAnnouncementCategory(item) === annFilterCategory
+    })
+    .slice()
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned))
+      if (pinDiff !== 0) return pinDiff
+      if (annSortMode === 'MOST_HEARTS') {
+        const heartDiff = (Number(b.hearts_count) || 0) - (Number(a.hearts_count) || 0)
+        if (heartDiff !== 0) return heartDiff
+      }
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    })
+
   const rankBadges = ['🥇 Hạng 1', '🥈 Hạng 2', '🥉 Hạng 3']
   const roleOptions = ['Thành viên', 'Tổ phó', 'Tổ trưởng']
 
@@ -2037,17 +2183,29 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0f766e' }}>
           <h2 style={{ marginTop: 0 }}>📌 Quản lý Bảng tin của lớp {currentClassName} ({currentSchoolYear})</h2>
           <p className="subtitle" style={{ marginTop: '-6px', marginBottom: '14px' }}>
-            Đăng thông báo, ảnh gọn nhẹ (tự nén tối đa ~500 KB) và dán đường link video cho Phụ huynh &amp; Học sinh xem ngay ở thẻ thứ 4.
+            Phân loại Thông báo / Hoạt động, đăng ảnh gọn nhẹ (tự nén tối đa ~500 KB), link video, ghim hoặc chỉnh sửa bài bất cứ lúc nào.
           </p>
 
-          <form onSubmit={handleCreateAnnouncement} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
-            <input
-              type="text"
-              placeholder="Tiêu đề thông báo / hoạt động (VD: Hoạt động ngoại khóa, Dặn dò...)*"
-              value={annTitleInput}
-              onChange={(e) => setAnnTitleInput(e.target.value)}
-              required
-            />
+          <form onSubmit={handleCreateAnnouncement} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px', background: '#f8fafc', padding: '14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+              <select
+                value={annCategoryInput}
+                onChange={(e) => setAnnCategoryInput(e.target.value)}
+                style={{ padding: '9px 12px', borderRadius: '8px', border: '1px solid #0f766e', background: '#ffffff', fontWeight: 700, color: '#0f766e' }}
+              >
+                <option value="NOTICE">📢 Thông báo / Dặn dò</option>
+                <option value="ACTIVITY">🎉 Hoạt động của lớp</option>
+              </select>
+              <input
+                type="text"
+                style={{ flex: 1, minWidth: '240px' }}
+                placeholder={annCategoryInput === 'ACTIVITY' ? 'Tiêu đề hoạt động (VD: Vui hội trăng rằm, Cắm hoa 20/11...)*' : 'Tiêu đề thông báo (VD: Lịch họp phụ huynh, Dặn dò tuần mới...)*'}
+                value={annTitleInput}
+                onChange={(e) => setAnnTitleInput(e.target.value)}
+                required
+              />
+            </div>
+
             <textarea
               rows={3}
               className="bulk-textarea"
@@ -2110,51 +2268,204 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             </div>
           </form>
 
-          {announcements.length === 0 ? (
-            <div className="empty-cell" style={{ padding: '20px' }}>Chưa có bài đăng nào cho lớp này.</div>
+          <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+            <div className="filter-bar" style={{ margin: 0 }}>
+              <button
+                type="button"
+                className={annFilterCategory === 'ALL' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setAnnFilterCategory('ALL')}
+              >
+                Tất cả ({annCounts.all})
+              </button>
+              <button
+                type="button"
+                className={annFilterCategory === 'NOTICE' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setAnnFilterCategory('NOTICE')}
+              >
+                📢 Thông báo ({annCounts.notice})
+              </button>
+              <button
+                type="button"
+                className={annFilterCategory === 'ACTIVITY' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setAnnFilterCategory('ACTIVITY')}
+              >
+                🎉 Hoạt động ({annCounts.activity})
+              </button>
+            </div>
+
+            <select
+              value={annSortMode}
+              onChange={(e) => setAnnSortMode(e.target.value)}
+              style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px', fontWeight: 600 }}
+            >
+              <option value="NEWEST">🕒 Mới nhất</option>
+              <option value="MOST_HEARTS">❤️ Nhiều tim nhất</option>
+            </select>
+          </div>
+
+          {displayedAnnouncements.length === 0 ? (
+            <div className="empty-cell" style={{ padding: '20px' }}>Chưa có bài đăng nào trong mục này.</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {announcements.map((ann) => (
-                <div
-                  key={ann.id}
-                  style={{
-                    background: ann.is_pinned ? '#f0fdfa' : '#f8fafc',
-                    border: ann.is_pinned ? '1px solid #99f6e4' : '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    padding: '12px 14px',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <div>
-                      <strong>{ann.is_pinned ? '📌 ' : ''}{ann.title}</strong>{' '}
-                      <span style={{ fontSize: '12.5px', color: '#64748b' }}>· {formatVNDate(ann.created_at)}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePinAnnouncement(ann)}
-                        style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}
-                      >
-                        {ann.is_pinned ? 'Bỏ ghim' : '📌 Ghim'}
-                      </button>
-                      <button type="button" className="danger-link" onClick={() => handleDeleteAnnouncement(ann)}>
-                        Xóa
-                      </button>
-                    </div>
+              {displayedAnnouncements.map((ann) => {
+                const isEditingThis = editingAnnouncementId === ann.id
+                const category = detectAnnouncementCategory(ann)
+                const heartCount = Number(ann.hearts_count) || 0
+
+                return (
+                  <div
+                    key={ann.id}
+                    style={{
+                      background: ann.is_pinned ? '#f0fdfa' : '#f8fafc',
+                      border: ann.is_pinned ? '1px solid #99f6e4' : '1px solid #e2e8f0',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                    }}
+                  >
+                    {isEditingThis ? (
+                      <form onSubmit={(e) => handleSaveEditAnnouncement(e, ann)} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        <strong style={{ color: '#0369a1' }}>✏️ Chỉnh sửa bài đăng</strong>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                          <select
+                            value={editAnnCategory}
+                            onChange={(e) => setEditAnnCategory(e.target.value)}
+                            style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #0284c7', background: '#ffffff', fontWeight: 600 }}
+                          >
+                            <option value="NOTICE">📢 Thông báo</option>
+                            <option value="ACTIVITY">🎉 Hoạt động</option>
+                          </select>
+                          <input
+                            type="text"
+                            style={{ flex: 1, minWidth: '220px' }}
+                            value={editAnnTitle}
+                            onChange={(e) => setEditAnnTitle(e.target.value)}
+                            placeholder="Tiêu đề bài đăng *"
+                            required
+                          />
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          className="bulk-textarea"
+                          value={editAnnContent}
+                          onChange={(e) => setEditAnnContent(e.target.value)}
+                          placeholder="Nội dung bài đăng *"
+                          required
+                        />
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+                          <label className="nav-back-btn" style={{ cursor: 'pointer', display: 'inline-block' }}>
+                            🖼️ Đổi ảnh gọn (≤ 500 KB)
+                            <input type="file" accept="image/*" onChange={handleSelectEditAnnouncementImage} style={{ display: 'none' }} />
+                          </label>
+                          {editAnnImageInfo && (
+                            <span style={{ fontSize: '12.5px', color: '#0f766e', fontWeight: 600 }}>{editAnnImageInfo}</span>
+                          )}
+                          {editAnnImageDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => { setEditAnnImageDataUrl(''); setEditAnnImageInfo('') }}
+                              style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px' }}
+                            >
+                              Xóa ảnh
+                            </button>
+                          )}
+                        </div>
+
+                        {editAnnImageDataUrl && (
+                          <div>
+                            <img src={editAnnImageDataUrl} alt="Xem trước ảnh sửa" style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                          </div>
+                        )}
+
+                        <input
+                          type="url"
+                          placeholder="Đường link video (YouTube, Google Drive... - không bắt buộc)"
+                          value={editAnnVideoUrl}
+                          onChange={(e) => setEditAnnVideoUrl(e.target.value)}
+                        />
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={editAnnPinned}
+                              onChange={(e) => setEditAnnPinned(e.target.checked)}
+                            />
+                            Ghim lên đầu bảng tin
+                          </label>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button type="submit" className="primary-btn" disabled={isUpdatingAnnouncement} style={{ padding: '7px 14px', fontSize: '13px' }}>
+                              {isUpdatingAnnouncement ? 'Đang lưu...' : '💾 Lưu thay đổi'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelEditAnnouncement}
+                              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '13px' }}
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                background: category === 'ACTIVITY' ? '#fef3c7' : '#e0f2fe',
+                                color: category === 'ACTIVITY' ? '#b45309' : '#0369a1',
+                              }}
+                            >
+                              {category === 'ACTIVITY' ? '🎉 Hoạt động' : '📢 Thông báo'}
+                            </span>
+                            <strong>{ann.is_pinned ? '📌 ' : ''}{ann.title}</strong>
+                            <span style={{ fontSize: '12.5px', color: '#64748b' }}>· {formatVNDate(ann.created_at)}</span>
+                            {heartCount > 0 && (
+                              <span style={{ fontSize: '12px', color: '#be123c', fontWeight: 700 }}>· ❤️ {heartCount}</span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditAnnouncement(ann)}
+                              style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #0284c7', background: '#e0f2fe', color: '#0369a1', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}
+                            >
+                              ✏️ Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePinAnnouncement(ann)}
+                              style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}
+                            >
+                              {ann.is_pinned ? 'Bỏ ghim' : '📌 Ghim'}
+                            </button>
+                            <button type="button" className="danger-link" onClick={() => handleDeleteAnnouncement(ann)}>
+                              Xóa
+                            </button>
+                          </div>
+                        </div>
+                        <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap', fontSize: '13.5px' }}>{ann.content}</div>
+                        {ann.image_url && (
+                          <div style={{ marginTop: '8px' }}>
+                            <img src={ann.image_url} alt={ann.title} style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                          </div>
+                        )}
+                        {ann.video_url && (
+                          <div style={{ marginTop: '6px', fontSize: '13px', color: '#0369a1' }}>
+                            🎬 Link video: {ann.video_url}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
-                  <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap', fontSize: '13.5px' }}>{ann.content}</div>
-                  {ann.image_url && (
-                    <div style={{ marginTop: '8px' }}>
-                      <img src={ann.image_url} alt={ann.title} style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                    </div>
-                  )}
-                  {ann.video_url && (
-                    <div style={{ marginTop: '6px', fontSize: '13px', color: '#0369a1' }}>
-                      🎬 Link video: {ann.video_url}
-                    </div>
-                  )}
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
@@ -3057,4 +3368,3 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     </section>
   )
 }
-

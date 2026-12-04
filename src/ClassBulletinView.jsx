@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 const LIKED_POSTS_STORAGE_KEY = 'lhhp_liked_announcements_v1'
@@ -28,6 +28,23 @@ function formatVNDate(ymd) {
   return !y || !m || !d ? ymd : `${d}/${m}/${y}`
 }
 
+function detectPostCategory(item) {
+  const title = String(item?.title || '').trim()
+  const upperTitle = title.toUpperCase()
+  if (upperTitle.startsWith('[THÔNG BÁO]') || upperTitle.startsWith('THÔNG BÁO')) {
+    return 'NOTICE'
+  }
+  if (
+    upperTitle.startsWith('[HOẠT ĐỘNG]') ||
+    upperTitle.startsWith('HOẠT ĐỘNG') ||
+    Boolean(item?.image_url) ||
+    Boolean(item?.video_url)
+  ) {
+    return 'ACTIVITY'
+  }
+  return 'NOTICE'
+}
+
 function getYoutubeEmbedUrl(rawUrl) {
   const url = String(rawUrl || '').trim()
   if (!url) return ''
@@ -42,6 +59,8 @@ function getYoutubeEmbedUrl(rawUrl) {
 
 export default function ClassBulletinView({ classInfo, onBack }) {
   const [period, setPeriod] = useState('WEEK')
+  const [categoryFilter, setCategoryFilter] = useState('ALL') // 'ALL' | 'NOTICE' | 'ACTIVITY'
+  const [sortMode, setSortMode] = useState('NEWEST') // 'NEWEST' | 'MOST_HEARTS'
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
   const [announcements, setAnnouncements] = useState([])
@@ -84,6 +103,33 @@ export default function ClassBulletinView({ classInfo, onBack }) {
       active = false
     }
   }, [classInfo?.class_code, period])
+
+  const categoryCounts = useMemo(() => {
+    let notice = 0
+    let activity = 0
+    for (const item of announcements) {
+      if (detectPostCategory(item) === 'ACTIVITY') activity += 1
+      else notice += 1
+    }
+    return { all: announcements.length, notice, activity }
+  }, [announcements])
+
+  const displayedAnnouncements = useMemo(() => {
+    const filtered = announcements.filter((item) => {
+      if (categoryFilter === 'ALL') return true
+      return detectPostCategory(item) === categoryFilter
+    })
+
+    return [...filtered].sort((a, b) => {
+      const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned))
+      if (pinDiff !== 0) return pinDiff
+      if (sortMode === 'MOST_HEARTS') {
+        const heartDiff = (Number(b.hearts_count) || 0) - (Number(a.hearts_count) || 0)
+        if (heartDiff !== 0) return heartDiff
+      }
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    })
+  }, [announcements, categoryFilter, sortMode])
 
   async function handleToggleHeart(item) {
     const postId = Number(item.id)
@@ -278,23 +324,70 @@ export default function ClassBulletinView({ classInfo, onBack }) {
       </div>
 
       <div className="panel" style={{ borderLeft: '4px solid #0f766e' }}>
-        <h3 style={{ marginTop: 0, color: '#0f766e' }}>
-          📌 Thông báo &amp; Hoạt động của lớp ({announcements.length})
-        </h3>
+        <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+          <h3 style={{ margin: 0, color: '#0f766e' }}>
+            📌 Thông báo &amp; Hoạt động của lớp ({displayedAnnouncements.length})
+          </h3>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+            <div className="filter-bar" style={{ margin: 0 }}>
+              <button
+                type="button"
+                className={categoryFilter === 'ALL' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setCategoryFilter('ALL')}
+              >
+                Tất cả ({categoryCounts.all})
+              </button>
+              <button
+                type="button"
+                className={categoryFilter === 'NOTICE' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setCategoryFilter('NOTICE')}
+              >
+                📢 Thông báo ({categoryCounts.notice})
+              </button>
+              <button
+                type="button"
+                className={categoryFilter === 'ACTIVITY' ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setCategoryFilter('ACTIVITY')}
+              >
+                🎉 Hoạt động ({categoryCounts.activity})
+              </button>
+            </div>
+
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value)}
+              aria-label="Sắp xếp bài đăng"
+              style={{
+                padding: '6px 10px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 600,
+                color: '#334155',
+              }}
+            >
+              <option value="NEWEST">🕒 Mới nhất</option>
+              <option value="MOST_HEARTS">❤️ Nhiều tim nhất</option>
+            </select>
+          </div>
+        </div>
 
         {loading ? (
           <div style={{ padding: '14px 0', color: '#64748b', fontSize: '14px' }}>Đang tải bảng tin...</div>
-        ) : announcements.length === 0 ? (
+        ) : displayedAnnouncements.length === 0 ? (
           <div className="empty-cell" style={{ padding: '20px' }}>
-            Chưa có bài đăng hoặc thông báo nào cho lớp này.
+            Không có bài đăng nào trong mục này.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {announcements.map((item) => {
+            {displayedAnnouncements.map((item) => {
               const ytEmbed = getYoutubeEmbedUrl(item.video_url)
               const postId = Number(item.id)
               const isLiked = likedIds.includes(postId)
               const heartCount = Number(item.hearts_count) || 0
+              const category = detectPostCategory(item)
 
               return (
                 <article
@@ -316,10 +409,24 @@ export default function ClassBulletinView({ classInfo, onBack }) {
                       flexWrap: 'wrap',
                     }}
                   >
-                    <strong style={{ fontSize: '15.5px', color: '#0f172a' }}>
-                      {item.is_pinned ? '📌 ' : ''}
-                      {item.title}
-                    </strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          background: category === 'ACTIVITY' ? '#fef3c7' : '#e0f2fe',
+                          color: category === 'ACTIVITY' ? '#b45309' : '#0369a1',
+                        }}
+                      >
+                        {category === 'ACTIVITY' ? '🎉 Hoạt động' : '📢 Thông báo'}
+                      </span>
+                      <strong style={{ fontSize: '15.5px', color: '#0f172a' }}>
+                        {item.is_pinned ? '📌 ' : ''}
+                        {item.title}
+                      </strong>
+                    </div>
                     <span style={{ fontSize: '12.5px', color: '#64748b' }}>
                       {formatVNDate(item.created_at)}
                     </span>
