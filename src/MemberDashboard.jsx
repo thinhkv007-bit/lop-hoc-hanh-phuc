@@ -56,32 +56,47 @@ function parseSessionCount(sessionLabel) {
   return num >= 1 && num <= 5 ? num : 1
 }
 
-function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '') {
+function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '', defaultClassName = '') {
   const rawReason = String(lr?.reason || '')
   const lines = rawReason.split(/\r?\n/)
+  let schoolName = ''
+  let className = defaultClassName
   let parentName = ''
   let studentName = defaultStudentName
   let reasonText = rawReason
+  let placeName = ''
   let signName = ''
 
   for (const line of lines) {
     const clean = line.trim()
-    if (clean.startsWith('Người làm đơn:')) {
+    if (clean.startsWith('Trường:')) {
+      schoolName = clean.replace('Trường:', '').trim()
+    } else if (clean.startsWith('Lớp:')) {
+      className = clean.replace('Lớp:', '').trim()
+    } else if (clean.startsWith('Người làm đơn:')) {
       parentName = clean.replace('Người làm đơn:', '').trim()
     } else if (clean.startsWith('Phụ huynh em:')) {
       const part = clean.replace('Phụ huynh em:', '').trim()
-      studentName = part.split(',')[0].trim()
+      const parts = part.split(', lớp ')
+      studentName = (parts[0] || '').trim()
+      if (parts[1]) className = parts[1].trim()
     } else if (clean.startsWith('Lý do:')) {
       reasonText = clean.replace('Lý do:', '').trim()
+    } else if (clean.startsWith('Nơi làm đơn:')) {
+      const part = clean.replace('Nơi làm đơn:', '').trim()
+      placeName = part.split('·')[0].trim()
     } else if (clean.startsWith('Ký tên:')) {
       signName = clean.replace('Ký tên:', '').trim()
     }
   }
 
   return {
+    schoolName,
+    className: className || defaultClassName,
     parentName,
     studentName: studentName || defaultStudentName,
     reasonText,
+    placeName,
     signName,
   }
 }
@@ -122,9 +137,12 @@ export default function MemberDashboard({
   const [editingLeaveId, setEditingLeaveId] = useState(null)
   const [editLeaveDate, setEditLeaveDate] = useState('')
   const [editSessionCount, setEditSessionCount] = useState(1)
+  const [editSchoolName, setEditSchoolName] = useState('')
+  const [editClassName, setEditClassName] = useState(initialClass?.name || '')
   const [editParentName, setEditParentName] = useState('')
   const [editStudentName, setEditStudentName] = useState('')
   const [editLeaveReason, setEditLeaveReason] = useState('')
+  const [editPlaceName, setEditPlaceName] = useState('')
   const [editSignName, setEditSignName] = useState('')
   const [isUpdatingLeave, setIsUpdatingLeave] = useState(false)
   const [deletingLeaveId, setDeletingLeaveId] = useState(null)
@@ -134,11 +152,13 @@ export default function MemberDashboard({
 
   const nowDate = new Date()
   const [showLeaveForm, setShowLeaveForm] = useState(false)
-  const [leaveDate, setLeaveDate] = useState(() => toLocalYMD(nowDate))
   const [sessionCount, setSessionCount] = useState(1)
+  const [schoolNameInput, setSchoolNameInput] = useState('')
+  const [classNameInput, setClassNameInput] = useState(initialClass?.name || '')
   const [parentNameInput, setParentNameInput] = useState('')
   const [studentNameInput, setStudentNameInput] = useState(initialStudent?.full_name || '')
   const [leaveReason, setLeaveReason] = useState('')
+  const [placeNameInput, setPlaceNameInput] = useState('')
   const [signNameInput, setSignNameInput] = useState('')
   const [signDay, setSignDay] = useState(String(nowDate.getDate()))
   const [signMonth, setSignMonth] = useState(String(nowDate.getMonth() + 1))
@@ -168,7 +188,10 @@ export default function MemberDashboard({
     if (memberData?.password) {
       setPasswordInput(memberData.password)
     }
-  }, [memberData])
+    if (initialClass?.name && !classNameInput) {
+      setClassNameInput(initialClass.name)
+    }
+  }, [memberData, initialClass?.name, classNameInput])
 
   useEffect(() => {
     let active = true
@@ -308,17 +331,22 @@ export default function MemberDashboard({
     }
   }
 
-  function buildCompiledLeaveReason({ pName, sName, reason, sSign, dNum, mNum, yNum }) {
-    const clsText = initialClass?.name || ''
+  function buildCompiledLeaveReason({ schName, clsName, pName, sName, reason, place, sSign, dNum, mNum, yNum }) {
     const parts = []
+    if (String(schName || '').trim()) parts.push(`Trường: ${String(schName).trim()}`)
+    const finalClass = String(clsName || '').trim()
+    if (finalClass) parts.push(`Lớp: ${finalClass}`)
     if (String(pName || '').trim()) parts.push(`Người làm đơn: ${String(pName).trim()}`)
     const finalStudent = String(sName || selectedStudent?.full_name || '').trim()
     if (finalStudent) {
-      parts.push(`Phụ huynh em: ${finalStudent}${clsText ? `, lớp ${clsText}` : ''}`)
+      parts.push(`Phụ huynh em: ${finalStudent}${finalClass ? `, lớp ${finalClass}` : ''}`)
     }
     parts.push(`Lý do: ${String(reason || '').trim()}`)
-    if (String(dNum || '').trim() || String(mNum || '').trim() || String(yNum || '').trim()) {
-      parts.push(`Ngày làm đơn: ${dNum || '..'}/${mNum || '..'}/${yNum || '....'}`)
+    const dateLine = `ngày ${dNum || '..'} tháng ${mNum || '..'} năm ${yNum || '....'}`
+    if (String(place || '').trim()) {
+      parts.push(`Nơi làm đơn: ${String(place).trim()} · ${dateLine}`)
+    } else {
+      parts.push(`Ngày làm đơn: ${dateLine}`)
     }
     if (String(sSign || '').trim()) {
       parts.push(`Ký tên: ${String(sSign).trim()}`)
@@ -328,16 +356,20 @@ export default function MemberDashboard({
 
   async function handleSubmitLeaveRequest(e) {
     e.preventDefault()
-    if (!selectedStudentId || !leaveDate || !leaveReason.trim()) return
+    if (!selectedStudentId || !leaveReason.trim()) return
     setIsSubmittingLeave(true)
     setStatusBanner('')
     setErrorMsg('')
 
+    const todayYMD = toLocalYMD()
     const sessionText = `${Number(sessionCount) || 1} buổi`
     const compiledReason = buildCompiledLeaveReason({
+      schName: schoolNameInput,
+      clsName: classNameInput,
       pName: parentNameInput,
       sName: studentNameInput || selectedStudent?.full_name,
       reason: leaveReason,
+      place: placeNameInput,
       sSign: signNameInput || parentNameInput,
       dNum: signDay,
       mNum: signMonth,
@@ -349,7 +381,7 @@ export default function MemberDashboard({
         p_class_code: initialCode,
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
-        p_leave_date: leaveDate,
+        p_leave_date: todayYMD,
         p_session_label: sessionText,
         p_reason: compiledReason,
       })
@@ -363,10 +395,11 @@ export default function MemberDashboard({
       }
       setLeaveReason('')
       setParentNameInput('')
+      setPlaceNameInput('')
       setSignNameInput('')
       setSessionCount(1)
       setShowLeaveForm(false)
-      setStatusBanner(`Đã gửi đơn xin nghỉ (${formatVNDate(leaveDate)} · ${sessionText}) chờ GVCN duyệt!`)
+      setStatusBanner(`Đã gửi đơn xin nghỉ (${formatVNDate(todayYMD)} · ${sessionText}) chờ GVCN duyệt!`)
     } catch (err) {
       setErrorMsg('Lỗi gửi đơn xin phép: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
@@ -375,13 +408,20 @@ export default function MemberDashboard({
   }
 
   function handleStartEditLeave(lr) {
-    const parsed = extractFormFieldsFromStoredLeave(lr, selectedStudent?.full_name || '')
+    const parsed = extractFormFieldsFromStoredLeave(
+      lr,
+      selectedStudent?.full_name || '',
+      initialClass?.name || ''
+    )
     setEditingLeaveId(lr.id)
     setEditLeaveDate(String(lr.leave_date || '').slice(0, 10) || toLocalYMD())
     setEditSessionCount(parseSessionCount(lr.session_label))
+    setEditSchoolName(parsed.schoolName)
+    setEditClassName(parsed.className)
     setEditParentName(parsed.parentName)
     setEditStudentName(parsed.studentName)
     setEditLeaveReason(parsed.reasonText)
+    setEditPlaceName(parsed.placeName)
     setEditSignName(parsed.signName)
     setErrorMsg('')
     setStatusBanner('')
@@ -391,24 +431,31 @@ export default function MemberDashboard({
     setEditingLeaveId(null)
     setEditLeaveDate('')
     setEditSessionCount(1)
+    setEditSchoolName('')
+    setEditClassName(initialClass?.name || '')
     setEditParentName('')
     setEditStudentName('')
     setEditLeaveReason('')
+    setEditPlaceName('')
     setEditSignName('')
   }
 
   async function handleSaveEditLeave(e, lr) {
     e.preventDefault()
-    if (!selectedStudentId || !editLeaveDate || !editLeaveReason.trim()) return
+    if (!selectedStudentId || !editLeaveReason.trim()) return
     setIsUpdatingLeave(true)
     setErrorMsg('')
     setStatusBanner('')
 
+    const targetDate = editLeaveDate || String(lr.leave_date || '').slice(0, 10) || toLocalYMD()
     const sessionText = `${Number(editSessionCount) || 1} buổi`
     const compiledReason = buildCompiledLeaveReason({
+      schName: editSchoolName,
+      clsName: editClassName,
       pName: editParentName,
       sName: editStudentName || selectedStudent?.full_name,
       reason: editLeaveReason,
+      place: editPlaceName,
       sSign: editSignName || editParentName,
       dNum: signDay,
       mNum: signMonth,
@@ -421,7 +468,7 @@ export default function MemberDashboard({
         p_student_id: Number(selectedStudentId),
         p_password: passwordInput.trim(),
         p_request_id: Number(lr.id),
-        p_leave_date: editLeaveDate,
+        p_leave_date: targetDate,
         p_session_label: sessionText,
         p_reason: compiledReason,
       })
@@ -432,7 +479,7 @@ export default function MemberDashboard({
       }
       const updatedRow = data.request || {
         ...lr,
-        leave_date: editLeaveDate,
+        leave_date: targetDate,
         session_label: sessionText,
         reason: compiledReason,
       }
@@ -690,6 +737,7 @@ export default function MemberDashboard({
                   style={{ background: '#0f766e' }}
                   onClick={() => {
                     setStudentNameInput((prev) => prev || selectedStudent?.full_name || '')
+                    setClassNameInput((prev) => prev || initialClass?.name || '')
                     setShowLeaveForm((prev) => !prev)
                   }}
                 >
@@ -729,10 +777,28 @@ export default function MemberDashboard({
                   ĐƠN XIN PHÉP
                 </div>
 
-                <div>Kính gửi: - Ban Giám hiệu nhà trường</div>
-                <div style={{ paddingLeft: '58px' }}>
-                  - Giáo viên chủ nhiệm đồng kính gửi giáo viên bộ môn lớp{' '}
-                  <strong>{initialClass?.name || '....'}</strong>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <span>Kính gửi: - Ban Giám hiệu trường</span>
+                  <input
+                    type="text"
+                    aria-label="Tên trường"
+                    placeholder="Ghi tên trường..."
+                    value={schoolNameInput}
+                    onChange={(e) => setSchoolNameInput(e.target.value)}
+                    style={{ ...yellowInputStyle, minWidth: '220px', flex: 1 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', paddingLeft: '58px', marginTop: '6px' }}>
+                  <span>- Giáo viên chủ nhiệm đồng kính gửi giáo viên bộ môn lớp</span>
+                  <input
+                    type="text"
+                    aria-label="Tên lớp"
+                    placeholder="Ghi lớp..."
+                    value={classNameInput}
+                    onChange={(e) => setClassNameInput(e.target.value)}
+                    style={{ ...yellowInputStyle, width: '110px' }}
+                  />
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
@@ -755,20 +821,20 @@ export default function MemberDashboard({
                     onChange={(e) => setStudentNameInput(e.target.value)}
                     style={{ ...yellowInputStyle, minWidth: '210px' }}
                   />
-                  <span>, hiện đang học lớp <strong>{initialClass?.name || '....'}</strong>.</span>
+                  <span>, hiện đang học lớp</span>
+                  <input
+                    type="text"
+                    aria-label="Lớp của học sinh"
+                    placeholder="Ghi lớp..."
+                    value={classNameInput}
+                    onChange={(e) => setClassNameInput(e.target.value)}
+                    style={{ ...yellowInputStyle, width: '100px' }}
+                  />
+                  <span>.</span>
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                  <label htmlFor="leave-date-input">Ngày bắt đầu nghỉ:</label>
-                  <input
-                    id="leave-date-input"
-                    type="date"
-                    value={leaveDate}
-                    onChange={(e) => setLeaveDate(e.target.value)}
-                    required
-                    style={quickSelectStyle}
-                  />
-                  <span>· Hôm nay tôi làm đơn này xin phép cho con tôi được phép nghỉ học</span>
+                  <span>Hôm nay tôi làm đơn này xin phép cho con tôi được phép nghỉ học</span>
                   <select
                     aria-label="Số buổi nghỉ"
                     value={sessionCount}
@@ -804,7 +870,15 @@ export default function MemberDashboard({
 
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', fontStyle: 'italic' }}>
-                    <span>ngày</span>
+                    <input
+                      type="text"
+                      aria-label="Địa danh làm đơn"
+                      placeholder="VD: Hà Nha, Thượng Đức, Đại Lộc..."
+                      value={placeNameInput}
+                      onChange={(e) => setPlaceNameInput(e.target.value)}
+                      style={{ ...yellowInputStyle, fontStyle: 'normal', width: '210px' }}
+                    />
+                    <span>, ngày</span>
                     <select value={signDay} onChange={(e) => setSignDay(e.target.value)} style={quickSelectStyle}>
                       {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                         <option key={d} value={String(d)}>
@@ -1038,28 +1112,36 @@ export default function MemberDashboard({
                       {isEditingThis ? (
                         <form onSubmit={(e) => handleSaveEditLeave(e, lr)} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           <strong style={{ color: '#0f766e' }}>✏️ Sửa đơn xin phép</strong>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-                            <label style={{ fontSize: '13px', fontWeight: 600 }}>Ngày bắt đầu nghỉ:</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                             <input
-                              type="date"
-                              value={editLeaveDate}
-                              onChange={(e) => setEditLeaveDate(e.target.value)}
-                              required
-                              style={quickSelectStyle}
+                              type="text"
+                              value={editSchoolName}
+                              onChange={(e) => setEditSchoolName(e.target.value)}
+                              placeholder="Tên trường..."
+                              style={{ ...yellowInputStyle, flex: 1, minWidth: '180px' }}
                             />
-                            <label style={{ fontSize: '13px', fontWeight: 600 }}>Nghỉ:</label>
-                            <select
-                              value={editSessionCount}
-                              onChange={(e) => setEditSessionCount(Number(e.target.value))}
-                              style={quickSelectStyle}
-                            >
-                              {[1, 2, 3, 4, 5].map((num) => (
-                                <option key={num} value={num}>
-                                  {num}
-                                </option>
-                              ))}
-                            </select>
-                            <span style={{ fontSize: '13px', fontWeight: 600 }}>buổi</span>
+                            <input
+                              type="text"
+                              value={editClassName}
+                              onChange={(e) => setEditClassName(e.target.value)}
+                              placeholder="Lớp..."
+                              style={{ ...yellowInputStyle, width: '110px' }}
+                            />
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <label style={{ fontSize: '13px', fontWeight: 600 }}>Nghỉ:</label>
+                              <select
+                                value={editSessionCount}
+                                onChange={(e) => setEditSessionCount(Number(e.target.value))}
+                                style={quickSelectStyle}
+                              >
+                                {[1, 2, 3, 4, 5].map((num) => (
+                                  <option key={num} value={num}>
+                                    {num}
+                                  </option>
+                                ))}
+                              </select>
+                              <span style={{ fontSize: '13px', fontWeight: 600 }}>buổi</span>
+                            </div>
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                             <input
@@ -1085,13 +1167,22 @@ export default function MemberDashboard({
                             required
                             style={yellowInputStyle}
                           />
-                          <input
-                            type="text"
-                            value={editSignName}
-                            onChange={(e) => setEditSignName(e.target.value)}
-                            placeholder="Ký / ghi rõ họ tên..."
-                            style={yellowInputStyle}
-                          />
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            <input
+                              type="text"
+                              value={editPlaceName}
+                              onChange={(e) => setEditPlaceName(e.target.value)}
+                              placeholder="Địa danh (VD: Hà Nha, Đại Lộc...)"
+                              style={{ ...yellowInputStyle, flex: 1, minWidth: '180px' }}
+                            />
+                            <input
+                              type="text"
+                              value={editSignName}
+                              onChange={(e) => setEditSignName(e.target.value)}
+                              placeholder="Ký / ghi rõ họ tên..."
+                              style={{ ...yellowInputStyle, flex: 1, minWidth: '180px' }}
+                            />
+                          </div>
                           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
                             <button type="submit" className="primary-btn" disabled={isUpdatingLeave || !editLeaveReason.trim()} style={{ padding: '6px 12px', fontSize: '12.5px' }}>
                               {isUpdatingLeave ? 'Đang lưu...' : '💾 Lưu đơn'}
@@ -1109,7 +1200,7 @@ export default function MemberDashboard({
                         <>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <div>
-                              <strong>Nghỉ từ ngày {formatVNDate(lr.leave_date)}</strong> · <strong>{lr.session_label}</strong>
+                              <strong>Đơn ngày {formatVNDate(lr.leave_date)}</strong> · <strong>{lr.session_label}</strong>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <span
