@@ -57,7 +57,7 @@ function getWeekBucket(ymd) {
     return { key: clean || 'unknown', label: clean || '—', sortKey: clean || '' }
   }
   const dt = new Date(y, m - 1, d)
-  const dayOfWeek = dt.getDay() // 0 = CN, 1 = T2 ... 6 = T7
+  const dayOfWeek = dt.getDay()
   const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
   const monday = new Date(y, m - 1, d + diffToMonday)
   const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6)
@@ -90,7 +90,7 @@ function getMonthBucket(ymd) {
 }
 
 function PersonalProgressChart({ scoreLogs }) {
-  const [periodMode, setPeriodMode] = useState('week') // 'week' | 'month'
+  const [periodMode, setPeriodMode] = useState('week')
   const [activeBucketKey, setActiveBucketKey] = useState('')
 
   const buckets = useMemo(() => {
@@ -123,7 +123,8 @@ function PersonalProgressChart({ scoreLogs }) {
     return sorted.map((item, idx) => {
       const prevTotal = idx > 0 ? sorted[idx - 1].total : null
       const delta = prevTotal !== null ? item.total - prevTotal : null
-      return { ...item, prevTotal, delta }
+      const avgPerLog = item.count > 0 ? (item.total / item.count).toFixed(1) : '0.0'
+      return { ...item, prevTotal, delta, avgPerLog }
     })
   }, [scoreLogs, periodMode])
 
@@ -166,6 +167,8 @@ function PersonalProgressChart({ scoreLogs }) {
     })
     .join(' ')
 
+  const unitWord = periodMode === 'week' ? 'tuần' : 'tháng'
+
   return (
     <div className="panel" style={{ marginBottom: '18px', borderLeft: '4px solid #7c3aed' }}>
       <div className="sub-nav" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
@@ -174,7 +177,7 @@ function PersonalProgressChart({ scoreLogs }) {
             📈 Biểu đồ tiến bộ rèn luyện cá nhân ({periodMode === 'week' ? 'Theo tuần' : 'Theo tháng'})
           </h3>
           <p className="subtitle" style={{ margin: '4px 0 0' }}>
-            Theo dõi xu hướng tăng/giảm điểm qua từng {periodMode === 'week' ? 'tuần' : 'tháng'}
+            Bấm vào cột để xem chi tiết từng {unitWord}
           </p>
         </div>
 
@@ -233,7 +236,6 @@ function PersonalProgressChart({ scoreLogs }) {
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
               style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
             >
-              {/* Đường mốc 0 */}
               <line
                 x1={padLeft}
                 y1={zeroY}
@@ -247,7 +249,6 @@ function PersonalProgressChart({ scoreLogs }) {
                 0đ
               </text>
 
-              {/* Mức cao nhất */}
               <line
                 x1={padLeft}
                 y1={padTop}
@@ -260,7 +261,6 @@ function PersonalProgressChart({ scoreLogs }) {
                 {maxVal > 0 ? `+${maxVal}` : maxVal}
               </text>
 
-              {/* Cột điểm từng tuần/tháng */}
               {buckets.map((b, idx) => {
                 const cx = padLeft + idx * slotW + slotW / 2
                 const cy = yForValue(b.total)
@@ -288,7 +288,9 @@ function PersonalProgressChart({ scoreLogs }) {
                         width={Math.max(20, slotW - 4)}
                         height={plotH + 14}
                         rx="8"
-                        fill="#f5f3ff"
+                        fill="#ede9fe"
+                        stroke="#7c3aed"
+                        strokeWidth="1.2"
                       />
                     )}
                     <rect
@@ -298,6 +300,8 @@ function PersonalProgressChart({ scoreLogs }) {
                       height={barHeight}
                       rx="5"
                       fill={fillColor}
+                      stroke={isSelected ? '#4c1d95' : 'none'}
+                      strokeWidth={isSelected ? '1.5' : '0'}
                       opacity={isSelected ? 1 : 0.85}
                     />
                     <text
@@ -324,7 +328,6 @@ function PersonalProgressChart({ scoreLogs }) {
                 )
               })}
 
-              {/* Đường nối xu hướng */}
               {buckets.length > 1 && (
                 <polyline
                   fill="none"
@@ -359,8 +362,8 @@ function PersonalProgressChart({ scoreLogs }) {
                 marginTop: '8px',
                 padding: '10px 12px',
                 borderRadius: '8px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
+                background: '#f5f3ff',
+                border: '1px solid #c4b5fd',
                 fontSize: '13px',
                 display: 'flex',
                 flexWrap: 'wrap',
@@ -374,7 +377,8 @@ function PersonalProgressChart({ scoreLogs }) {
                 <strong style={{ color: selectedBucket.total >= 0 ? '#15803d' : '#b91c1c' }}>
                   {selectedBucket.total > 0 ? `+${selectedBucket.total}` : selectedBucket.total}đ
                 </strong>{' '}
-                (Cộng +{selectedBucket.plus} · Trừ {selectedBucket.minus} · {selectedBucket.count} lượt)
+                (Cộng +{selectedBucket.plus} · Trừ {selectedBucket.minus} · {selectedBucket.count} lượt · TB{' '}
+                {Number(selectedBucket.avgPerLog) > 0 ? `+${selectedBucket.avgPerLog}` : selectedBucket.avgPerLog}đ/lượt)
               </div>
               {selectedBucket.delta !== null ? (
                 <div
@@ -384,13 +388,15 @@ function PersonalProgressChart({ scoreLogs }) {
                   }}
                 >
                   {selectedBucket.delta > 0
-                    ? `▲ Tăng +${selectedBucket.delta}đ so với kỳ trước`
+                    ? `▲ Tăng +${selectedBucket.delta}đ so với ${unitWord} trước`
                     : selectedBucket.delta < 0
-                    ? `▼ Giảm ${selectedBucket.delta}đ so với kỳ trước`
-                    : '— Bằng điểm kỳ trước'}
+                    ? `▼ Giảm ${selectedBucket.delta}đ so với ${unitWord} trước`
+                    : `— Bằng điểm ${unitWord} trước`}
                 </div>
               ) : (
-                <div style={{ color: '#64748b' }}>Mốc đầu tiên</div>
+                <div style={{ color: '#5b21b6', fontWeight: 600 }}>
+                  {periodMode === 'week' ? 'Tuần đầu tiên' : 'Tháng đầu tiên'}
+                </div>
               )}
             </div>
           )}
