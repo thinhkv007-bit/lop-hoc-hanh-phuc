@@ -4,6 +4,7 @@ import './App.css'
 import TeacherDashboard from './TeacherDashboard'
 import LeaderDashboard from './LeaderDashboard'
 import MemberDashboard from './MemberDashboard'
+import ClassBulletinView from './ClassBulletinView'
 
 const SAVED_CLASS_CODE_KEY = 'lhhp_selected_class_code'
 
@@ -39,6 +40,7 @@ async function fetchCurrentUserProfile(user) {
 
 function App() {
   const [selectedRole, setSelectedRole] = useState(null) // 'teacher' | 'leader' | 'member'
+  const [showBulletinPage, setShowBulletinPage] = useState(false)
   const [teacherAuthMode, setTeacherAuthMode] = useState('login') // 'login' | 'register'
   const [openClassesAfterLogin, setOpenClassesAfterLogin] = useState(false)
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false)
@@ -109,6 +111,20 @@ function App() {
       return null
     } finally {
       setIsLookingUpClass(false)
+    }
+  }
+
+  async function handleOpenBulletin() {
+    setLoginError('')
+    setClassLookupError('')
+    const codeToUse = (sharedClassInfo?.class_code || classCodeInput || '').trim().toUpperCase()
+    if (!codeToUse) {
+      setClassLookupError('Vui lòng nhập Mã lớp (VD: 756B46) rồi bấm "Vào lớp" trước khi mở Bảng tin.')
+      return
+    }
+    const info = sharedClassInfo?.class_code === codeToUse ? sharedClassInfo : await resolveClassByCode(codeToUse, true)
+    if (info) {
+      setShowBulletinPage(true)
     }
   }
 
@@ -809,6 +825,13 @@ function App() {
               }
             />
           </div>
+        ) : showBulletinPage ? (
+          <div className="dashboard">
+            <ClassBulletinView
+              classInfo={sharedClassInfo}
+              onBack={() => setShowBulletinPage(false)}
+            />
+          </div>
         ) : (
           <>
             {sharedClassInfo ? (
@@ -946,6 +969,23 @@ function App() {
                   style={{ background: '#d97706', color: '#ffffff' }}
                 >
                   Xem điểm →
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="login-card bulletin"
+                onClick={handleOpenBulletin}
+                style={{ borderColor: '#99f6e4' }}
+              >
+                <span className="role-icon">📰</span>
+                <strong>BẢNG TIN CỦA LỚP</strong>
+                <small>Thông báo, ảnh/video hoạt động &amp; vinh danh</small>
+                <span
+                  className="login-arrow"
+                  style={{ background: '#0f766e', color: '#ffffff' }}
+                >
+                  Xem bảng tin →
                 </span>
               </button>
             </div>

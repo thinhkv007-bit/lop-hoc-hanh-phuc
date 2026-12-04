@@ -54,8 +54,58 @@ function getPreviousSchoolDayYMD() {
 
 function formatVNDate(ymd) {
   if (!ymd) return ''
-  const [y, m, d] = ymd.split('-')
+  const clean = String(ymd).slice(0, 10)
+  const [y, m, d] = clean.split('-')
   return !y || !m || !d ? ymd : `${d}/${m}/${y}`
+}
+
+async function compressImageToCompactDataUrl(file, maxBytes = 500 * 1024) {
+  if (!file || !file.type.startsWith('image/')) {
+    throw new Error('Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WEBP).')
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'))
+    reader.readAsDataURL(file)
+  })
+
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('Không tải được hình ảnh.'))
+    image.src = dataUrl
+  })
+
+  const maxSide = 960
+  let width = img.width
+  let height = img.height
+  if (width > maxSide || height > maxSide) {
+    if (width >= height) {
+      height = Math.round((height * maxSide) / width)
+      width = maxSide
+    } else {
+      width = Math.round((width * maxSide) / height)
+      height = maxSide
+    }
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0, width, height)
+
+  let quality = 0.82
+  let out = canvas.toDataURL('image/jpeg', quality)
+  while (out.length * 0.75 > maxBytes && quality > 0.35) {
+    quality -= 0.1
+    out = canvas.toDataURL('image/jpeg', quality)
+  }
+  if (out.length * 0.75 > maxBytes) {
+    throw new Error('Ảnh vẫn vượt quá 500 KB sau khi nén, hãy chọn ảnh nhẹ hơn.')
+  }
+  return out
 }
 
 function getCurrentWeekRange() {
@@ -88,8 +138,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [profiles, setProfiles] = useState([])
   const [allProfiles, setAllProfiles] = useState([])
   const [assignments, setAssignments] = useState([])
+  const [announcements, setAnnouncements] = useState([])
+  const [annTitleInput, setAnnTitleInput] = useState('')
+  const [annContentInput, setAnnContentInput] = useState('')
+  const [annImageDataUrl, setAnnImageDataUrl] = useState('')
+  const [annImageInfo, setAnnImageInfo] = useState('')
+  const [annVideoUrlInput, setAnnVideoUrlInput] = useState('')
+  const [annPinnedInput, setAnnPinnedInput] = useState(true)
+  const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false)
   const [feedbacks, setFeedbacks] = useState([])
-  const [feedbackFilter, setFeedbackFilter] = useState('ALL') // 'ALL' | 'UNRESOLVED' | 'RESOLVED'
+  const [feedbackFilter, setFeedbackFilter] = useState('ALL')
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
   const [replyDraftText, setReplyDraftText] = useState('')
   const [isSendingReply, setIsSendingReply] = useState(false)
@@ -273,6 +331,14 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           .is('revoked_at', null).order('assigned_group', { ascending: true })
         setAssignments(assignData || [])
 
+        const { data: annData } = await supabase
+          .from('class_announcements')
+          .select('*')
+          .eq('class_id', classData.id)
+          .order('is_pinned', { ascending: false })
+          .order('created_at', { ascending: false })
+        setAnnouncements(annData || [])
+
         const { data: fbData } = await supabase
           .rpc('get_class_feedbacks_for_teacher', { p_class_id: classData.id })
         setFeedbacks(fbData || [])
@@ -281,6 +347,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         setScoreLogs([])
         setAttendanceLogs([])
         setAssignments([])
+        setAnnouncements([])
         setFeedbacks([])
       }
     } catch (err) {
@@ -288,6 +355,97 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     } finally {
       setLoading(false)
     }
+  }
+
+  async function handleSelectAnnouncementImage(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setMessage('')
+    try {
+      const compactUrl = await compressImageToCompactDataUrl(file, 500 * 1024)
+      const approxKB = Math.round((compactUrl.length * 0.75) / 1024)
+      setAnnImageDataUrl(compactUrl)
+      setAnnImageInfo(`Ảnh gọn: ~${approxKB} KB (tối đa 500 KB)`)
+    } catch (err) {
+      setAnnImageDataUrl('')
+      setAnnImageInfo('')
+      setMessage(err.message || 'Không xử lý được hình ảnh.')
+    } finally {
+      e.target.value = ''
+    }
+  }
+
+  async function handleCreateAnnouncement(e) {
+    e.preventDefault()
+    if (!activeClass) return
+    const cleanTitle = annTitleInput.trim()
+    const cleanContent = annContentInput.trim()
+    const cleanVideoUrl = annVideoUrlInput.trim()
+    if (!cleanTitle || !cleanContent) return
+
+    setIsSavingAnnouncement(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('class_announcements')
+        .insert([
+          {
+            class_id: activeClass.id,
+            title: cleanTitle,
+            content: cleanContent,
+            image_url: annImageDataUrl || null,
+            video_url: cleanVideoUrl || null,
+            is_pinned: Boolean(annPinnedInput),
+            created_by: teacherId,
+          },
+        ])
+        .select()
+        .single()
+      if (error) throw error
+      setAnnouncements((prev) => [data, ...prev])
+      setAnnTitleInput('')
+      setAnnContentInput('')
+      setAnnImageDataUrl('')
+      setAnnImageInfo('')
+      setAnnVideoUrlInput('')
+      setAnnPinnedInput(true)
+      setMessage('Đã đăng bài lên Bảng tin của lớp thành công!')
+    } catch (err) {
+      setMessage('Không đăng được bài: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingAnnouncement(false)
+    }
+  }
+
+  async function handleTogglePinAnnouncement(ann) {
+    setMessage('')
+    const { data, error } = await supabase
+      .from('class_announcements')
+      .update({ is_pinned: !ann.is_pinned })
+      .eq('id', ann.id)
+      .select()
+      .single()
+    if (error) {
+      setMessage('Không cập nhật được ghim bài đăng: ' + error.message)
+      return
+    }
+    setAnnouncements((prev) =>
+      prev
+        .map((item) => (item.id === ann.id ? data : item))
+        .sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned) || (b.created_at || '').localeCompare(a.created_at || ''))
+    )
+  }
+
+  async function handleDeleteAnnouncement(ann) {
+    if (!window.confirm(`Xóa bài đăng "${ann.title}"?`)) return
+    setMessage('')
+    const { error } = await supabase.from('class_announcements').delete().eq('id', ann.id)
+    if (error) {
+      setMessage('Không xóa được bài đăng: ' + error.message)
+      return
+    }
+    setAnnouncements((prev) => prev.filter((item) => item.id !== ann.id))
+    setMessage('Đã xóa bài đăng.')
   }
 
   async function handleToggleFeedbackResolved(fb) {
@@ -1643,6 +1801,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <button type="button" className={activeTab === 'leaders' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('leaders')}>👥 Phân công ({assignments.length})</button>
                 <button type="button" className={activeTab === 'attendance' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('attendance')}>📅 Điểm danh ({todayAbsentRows.length})</button>
                 <button type="button" className={activeTab === 'ranking' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('ranking')}>🏆 Thi đua</button>
+                <button type="button" className={activeTab === 'announcements' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('announcements')}>📌 Bảng tin lớp ({announcements.length})</button>
                 <button type="button" className={activeTab === 'feedbacks' ? 'tab-btn active' : 'tab-btn'} onClick={() => setActiveTab('feedbacks')}>💬 Ý kiến HS &amp; PH ({unresolvedFeedbackCount})</button>
               </>
             )}
@@ -1688,7 +1847,6 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             </div>
           </div>
 
-          {/* CẢNH BÁO TỔ TRƯỞNG QUÊN CẬP NHẬT DỮ LIỆU */}
           {activeClass && students.length > 0 && (
             <div
               className="panel"
@@ -1769,7 +1927,6 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             </div>
           )}
 
-          {/* KHÓA SỔ DỮ LIỆU ĐẾN NGÀY */}
           {activeClass && (
             <div className="panel" style={{ marginBottom: '18px', padding: '12px 16px', borderLeft: '4px solid #f59e0b', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
               <div style={{ fontSize: '14px', color: '#334155' }}>
@@ -1853,6 +2010,13 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                   <span className="badge-open">Xem xếp hạng →</span>
                 </button>
 
+                <button type="button" className="dashboard-card clickable" onClick={() => setActiveTab('announcements')}>
+                  <span className="card-icon">📌</span>
+                  <h3>Bảng tin của lớp</h3>
+                  <p>{announcements.length} bài đăng · Ảnh gọn (≤500KB), link video &amp; vinh danh</p>
+                  <span className="badge-open">Quản lý bảng tin →</span>
+                </button>
+
                 <button type="button" className="dashboard-card clickable" onClick={() => setActiveTab('feedbacks')}>
                   <span className="card-icon">💬</span>
                   <h3>Ý kiến HS &amp; PH</h3>
@@ -1867,6 +2031,133 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             )}
           </div>
         </>
+      )}
+
+      {activeTab === 'announcements' && activeClass && (
+        <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0f766e' }}>
+          <h2 style={{ marginTop: 0 }}>📌 Quản lý Bảng tin của lớp {currentClassName} ({currentSchoolYear})</h2>
+          <p className="subtitle" style={{ marginTop: '-6px', marginBottom: '14px' }}>
+            Đăng thông báo, ảnh gọn nhẹ (tự nén tối đa ~500 KB) và dán đường link video cho Phụ huynh &amp; Học sinh xem ngay ở thẻ thứ 4.
+          </p>
+
+          <form onSubmit={handleCreateAnnouncement} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+            <input
+              type="text"
+              placeholder="Tiêu đề thông báo / hoạt động (VD: Hoạt động ngoại khóa, Dặn dò...)*"
+              value={annTitleInput}
+              onChange={(e) => setAnnTitleInput(e.target.value)}
+              required
+            />
+            <textarea
+              rows={3}
+              className="bulk-textarea"
+              placeholder="Nội dung thông báo hoặc mô tả hoạt động của lớp..."
+              value={annContentInput}
+              onChange={(e) => setAnnContentInput(e.target.value)}
+              required
+            />
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+              <label className="nav-back-btn" style={{ cursor: 'pointer', display: 'inline-block' }}>
+                🖼️ Chọn ảnh gọn (tối đa ~500 KB)
+                <input type="file" accept="image/*" onChange={handleSelectAnnouncementImage} style={{ display: 'none' }} />
+              </label>
+              {annImageInfo && (
+                <span style={{ fontSize: '13px', color: '#0f766e', fontWeight: 600 }}>
+                  ✓ {annImageInfo}
+                </span>
+              )}
+              {annImageDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => { setAnnImageDataUrl(''); setAnnImageInfo('') }}
+                  style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px' }}
+                >
+                  Bỏ ảnh
+                </button>
+              )}
+            </div>
+
+            {annImageDataUrl && (
+              <div>
+                <img
+                  src={annImageDataUrl}
+                  alt="Xem trước"
+                  style={{ maxHeight: '160px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                />
+              </div>
+            )}
+
+            <input
+              type="url"
+              placeholder="Đường link video (YouTube, Google Drive... - không bắt buộc)"
+              value={annVideoUrlInput}
+              onChange={(e) => setAnnVideoUrlInput(e.target.value)}
+            />
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '14px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={annPinnedInput}
+                  onChange={(e) => setAnnPinnedInput(e.target.checked)}
+                />
+                Ghim lên đầu bảng tin của lớp
+              </label>
+              <button type="submit" className="primary-btn" disabled={isSavingAnnouncement || !annTitleInput.trim() || !annContentInput.trim()}>
+                {isSavingAnnouncement ? 'Đang đăng...' : '📌 Đăng lên Bảng tin'}
+              </button>
+            </div>
+          </form>
+
+          {announcements.length === 0 ? (
+            <div className="empty-cell" style={{ padding: '20px' }}>Chưa có bài đăng nào cho lớp này.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {announcements.map((ann) => (
+                <div
+                  key={ann.id}
+                  style={{
+                    background: ann.is_pinned ? '#f0fdfa' : '#f8fafc',
+                    border: ann.is_pinned ? '1px solid #99f6e4' : '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    padding: '12px 14px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div>
+                      <strong>{ann.is_pinned ? '📌 ' : ''}{ann.title}</strong>{' '}
+                      <span style={{ fontSize: '12.5px', color: '#64748b' }}>· {formatVNDate(ann.created_at)}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinAnnouncement(ann)}
+                        style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}
+                      >
+                        {ann.is_pinned ? 'Bỏ ghim' : '📌 Ghim'}
+                      </button>
+                      <button type="button" className="danger-link" onClick={() => handleDeleteAnnouncement(ann)}>
+                        Xóa
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: '6px', color: '#0f172a', whiteSpace: 'pre-wrap', fontSize: '13.5px' }}>{ann.content}</div>
+                  {ann.image_url && (
+                    <div style={{ marginTop: '8px' }}>
+                      <img src={ann.image_url} alt={ann.title} style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    </div>
+                  )}
+                  {ann.video_url && (
+                    <div style={{ marginTop: '6px', fontSize: '13px', color: '#0369a1' }}>
+                      🎬 Link video: {ann.video_url}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'feedbacks' && activeClass && (
@@ -2766,3 +3057,4 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     </section>
   )
 }
+

@@ -1,0 +1,316 @@
+import { useEffect, useState } from 'react'
+import { supabase } from './supabaseClient'
+
+function formatVNDate(ymd) {
+  if (!ymd) return ''
+  const clean = String(ymd).slice(0, 10)
+  const [y, m, d] = clean.split('-')
+  return !y || !m || !d ? ymd : `${d}/${m}/${y}`
+}
+
+function getYoutubeEmbedUrl(rawUrl) {
+  const url = String(rawUrl || '').trim()
+  if (!url) return ''
+  const shortMatch = url.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/)
+  if (shortMatch) return `https://www.youtube.com/embed/${shortMatch[1]}`
+  const watchMatch = url.match(/[?&]v=([a-zA-Z0-9_-]{6,})/)
+  if (watchMatch) return `https://www.youtube.com/embed/${watchMatch[1]}`
+  const embedMatch = url.match(/youtube\.com\/embed\/([a-zA-Z0-9_-]{6,})/)
+  if (embedMatch) return `https://www.youtube.com/embed/${embedMatch[1]}`
+  return ''
+}
+
+export default function ClassBulletinView({ classInfo, onBack }) {
+  const [period, setPeriod] = useState('WEEK') // 'WEEK' | 'MONTH' | 'SEM1' | 'SEM2'
+  const [loading, setLoading] = useState(true)
+  const [errorMsg, setErrorMsg] = useState('')
+  const [announcements, setAnnouncements] = useState([])
+  const [topStudents, setTopStudents] = useState([])
+  const [topGroups, setTopGroups] = useState([])
+  const [rangeDates, setRangeDates] = useState({ start: '', end: '' })
+
+  useEffect(() => {
+    let active = true
+    async function fetchBulletin() {
+      if (!classInfo?.class_code) return
+      setLoading(true)
+      setErrorMsg('')
+      try {
+        const { data, error } = await supabase.rpc('get_class_bulletin_public', {
+          p_class_code: classInfo.class_code,
+          p_period: period,
+        })
+        if (error) throw error
+        if (!data?.ok) {
+          if (active) setErrorMsg(data?.error || 'Không tải được bảng tin của lớp.')
+          return
+        }
+        if (active) {
+          setAnnouncements(data.announcements || [])
+          setTopStudents(data.top_students || [])
+          setTopGroups(data.top_groups || [])
+          setRangeDates({ start: data.start_date || '', end: data.end_date || '' })
+        }
+      } catch (err) {
+        if (active) setErrorMsg('Lỗi tải bảng tin: ' + (err.message || 'Vui lòng thử lại.'))
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    fetchBulletin()
+    return () => {
+      active = false
+    }
+  }, [classInfo?.class_code, period])
+
+  const periodLabels = {
+    WEEK: 'Tuần này',
+    MONTH: 'Tháng này',
+    SEM1: 'Học kì 1',
+    SEM2: 'Học kì 2',
+  }
+  const medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣']
+
+  return (
+    <section className="dashboard-content">
+      <div className="sub-nav" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <h2 style={{ margin: 0 }}>
+            📰 Bảng tin của lớp {classInfo?.name || ''} ({classInfo?.school_year || '2026-2027'})
+          </h2>
+          <p className="subtitle" style={{ margin: '4px 0 0' }}>
+            GVCN: <strong>{classInfo?.teacher_name || '—'}</strong> · Xem thông báo, hoạt động lớp &amp; vinh danh chung
+          </p>
+        </div>
+        <button type="button" className="nav-back-btn" onClick={onBack}>
+          ← Về trang chọn cổng
+        </button>
+      </div>
+
+      {errorMsg && <div className="status-banner">{errorMsg}</div>}
+
+      {/* VINH DANH TỔ & HỌC SINH THEO TUẦN / THÁNG / HỌC KÌ */}
+      <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #f59e0b' }}>
+        <div className="sub-nav" style={{ marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h3 style={{ margin: 0, color: '#92400e' }}>
+              🏆 Vinh danh thi đua – {periodLabels[period]}
+            </h3>
+            {rangeDates.start && rangeDates.end && (
+              <div style={{ fontSize: '13px', color: '#64748b', marginTop: '2px' }}>
+                Khoảng thời gian: <strong>{formatVNDate(rangeDates.start)}</strong> – <strong>{formatVNDate(rangeDates.end)}</strong>
+              </div>
+            )}
+          </div>
+
+          <div className="filter-bar" style={{ margin: 0 }}>
+            {(['WEEK', 'MONTH', 'SEM1', 'SEM2']).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={period === key ? 'filter-btn active' : 'filter-btn'}
+                onClick={() => setPeriod(key)}
+              >
+                {periodLabels[key]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div style={{ padding: '14px 0', color: '#64748b', fontSize: '14px' }}>Đang tổng hợp vinh danh...</div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '16px',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a', marginBottom: '8px' }}>
+                🏅 Xếp hạng các Tổ ({periodLabels[period]})
+              </div>
+              {topGroups.length === 0 ? (
+                <div style={{ fontSize: '13.5px', color: '#64748b' }}>Chưa có dữ liệu điểm trong kỳ này.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {topGroups.map((g, idx) => {
+                    const pts = Number(g.total_points) || 0
+                    return (
+                      <div
+                        key={g.group_number}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          background: idx === 0 ? '#fffbeb' : '#f8fafc',
+                          border: idx === 0 ? '1px solid #fcd34d' : '1px solid #e2e8f0',
+                          borderRadius: '8px',
+                          padding: '9px 12px',
+                          fontSize: '13.5px',
+                        }}
+                      >
+                        <strong>
+                          {medals[idx] || `#${idx + 1}`} Tổ {g.group_number}
+                        </strong>
+                        <strong style={{ color: pts >= 0 ? '#15803d' : '#b91c1c' }}>
+                          {pts > 0 ? `+${pts}` : pts} điểm
+                        </strong>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a', marginBottom: '8px' }}>
+                🌟 Học sinh tiêu biểu ({periodLabels[period]})
+              </div>
+              {topStudents.length === 0 ? (
+                <div style={{ fontSize: '13.5px', color: '#64748b' }}>Chưa có dữ liệu điểm trong kỳ này.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {topStudents.map((st, idx) => {
+                    const pts = Number(st.total_points) || 0
+                    return (
+                      <div
+                        key={st.id || idx}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          background: idx === 0 ? '#f0fdf4' : '#f8fafc',
+                          border: idx === 0 ? '1px solid #86efac' : '1px solid #e2e8f0',
+                          borderRadius: '8px',
+                          padding: '9px 12px',
+                          fontSize: '13.5px',
+                        }}
+                      >
+                        <div>
+                          <span style={{ marginRight: '6px' }}>{medals[idx] || `#${idx + 1}`}</span>
+                          <strong>{st.full_name}</strong>{' '}
+                          <span style={{ color: '#64748b', fontSize: '12.5px' }}>(Tổ {st.group_number})</span>
+                        </div>
+                        <strong style={{ color: pts >= 0 ? '#15803d' : '#b91c1c' }}>
+                          {pts > 0 ? `+${pts}` : pts} điểm
+                        </strong>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* THÔNG BÁO & HOẠT ĐỘNG CỦA LỚP (ẢNH GỌN & LINK VIDEO) */}
+      <div className="panel" style={{ borderLeft: '4px solid #0f766e' }}>
+        <h3 style={{ marginTop: 0, color: '#0f766e' }}>
+          📌 Thông báo &amp; Hoạt động của lớp ({announcements.length})
+        </h3>
+
+        {loading ? (
+          <div style={{ padding: '14px 0', color: '#64748b', fontSize: '14px' }}>Đang tải bảng tin...</div>
+        ) : announcements.length === 0 ? (
+          <div className="empty-cell" style={{ padding: '20px' }}>
+            Chưa có bài đăng hoặc thông báo nào cho lớp này.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {announcements.map((item) => {
+              const ytEmbed = getYoutubeEmbedUrl(item.video_url)
+              return (
+                <article
+                  key={item.id}
+                  style={{
+                    background: item.is_pinned ? '#f0fdfa' : '#ffffff',
+                    border: item.is_pinned ? '1px solid #99f6e4' : '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    padding: '14px 16px',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '8px',
+                      marginBottom: '6px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <strong style={{ fontSize: '15.5px', color: '#0f172a' }}>
+                      {item.is_pinned ? '📌 ' : ''}
+                      {item.title}
+                    </strong>
+                    <span style={{ fontSize: '12.5px', color: '#64748b' }}>
+                      {formatVNDate(item.created_at)}
+                    </span>
+                  </div>
+
+                  <div style={{ color: '#334155', whiteSpace: 'pre-wrap', fontSize: '14px', lineHeight: 1.5 }}>
+                    {item.content}
+                  </div>
+
+                  {item.image_url && (
+                    <div style={{ marginTop: '12px' }}>
+                      <img
+                        src={item.image_url}
+                        alt={item.title}
+                        style={{
+                          maxWidth: '100%',
+                          maxHeight: '360px',
+                          borderRadius: '10px',
+                          objectFit: 'contain',
+                          border: '1px solid #e2e8f0',
+                          background: '#f8fafc',
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {item.video_url && (
+                    <div style={{ marginTop: '12px' }}>
+                      {ytEmbed ? (
+                        <div style={{ position: 'relative', paddingBottom: '56.25%', height: 0, borderRadius: '10px', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
+                          <iframe
+                            src={ytEmbed}
+                            title={item.title}
+                            style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 0 }}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                          />
+                        </div>
+                      ) : (
+                        <a
+                          href={item.video_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            display: 'inline-block',
+                            padding: '8px 14px',
+                            borderRadius: '8px',
+                            background: '#e0f2fe',
+                            color: '#0369a1',
+                            fontWeight: 600,
+                            fontSize: '13.5px',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          🎬 Xem video hoạt động của lớp →
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
