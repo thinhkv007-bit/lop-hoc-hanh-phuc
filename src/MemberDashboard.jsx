@@ -83,6 +83,13 @@ export default function MemberDashboard({
   const [feedbacks, setFeedbacks] = useState([])
   const [leaveRequests, setLeaveRequests] = useState([])
 
+  const [editingLeaveId, setEditingLeaveId] = useState(null)
+  const [editLeaveDate, setEditLeaveDate] = useState('')
+  const [editLeaveSession, setEditLeaveSession] = useState('Buổi sáng')
+  const [editLeaveReason, setEditLeaveReason] = useState('')
+  const [isUpdatingLeave, setIsUpdatingLeave] = useState(false)
+  const [deletingLeaveId, setDeletingLeaveId] = useState(null)
+
   const [selectedScoreDate, setSelectedScoreDate] = useState('')
   const [hasUserPickedDate, setHasUserPickedDate] = useState(false)
 
@@ -275,6 +282,86 @@ export default function MemberDashboard({
       setErrorMsg('Lỗi gửi đơn xin phép: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsSubmittingLeave(false)
+    }
+  }
+
+  function handleStartEditLeave(lr) {
+    setEditingLeaveId(lr.id)
+    setEditLeaveDate(String(lr.leave_date || '').slice(0, 10) || toLocalYMD())
+    setEditLeaveSession(lr.session_label || 'Buổi sáng')
+    setEditLeaveReason(lr.reason || '')
+    setErrorMsg('')
+    setStatusBanner('')
+  }
+
+  function handleCancelEditLeave() {
+    setEditingLeaveId(null)
+    setEditLeaveDate('')
+    setEditLeaveSession('Buổi sáng')
+    setEditLeaveReason('')
+  }
+
+  async function handleSaveEditLeave(e, lr) {
+    e.preventDefault()
+    if (!selectedStudentId || !editLeaveDate || !editLeaveReason.trim()) return
+    setIsUpdatingLeave(true)
+    setErrorMsg('')
+    setStatusBanner('')
+    try {
+      const { data, error } = await supabase.rpc('update_leave_request_member', {
+        p_class_code: initialCode,
+        p_student_id: Number(selectedStudentId),
+        p_password: passwordInput.trim(),
+        p_request_id: Number(lr.id),
+        p_leave_date: editLeaveDate,
+        p_session_label: editLeaveSession,
+        p_reason: editLeaveReason.trim(),
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setErrorMsg(data?.error || 'Không cập nhật được đơn xin phép.')
+        return
+      }
+      const updatedRow = data.request || {
+        ...lr,
+        leave_date: editLeaveDate,
+        session_label: editLeaveSession,
+        reason: editLeaveReason.trim(),
+      }
+      setLeaveRequests((prev) => prev.map((item) => (item.id === lr.id ? updatedRow : item)))
+      handleCancelEditLeave()
+      setStatusBanner('Đã cập nhật đơn xin phép thành công!')
+    } catch (err) {
+      setErrorMsg('Lỗi sửa đơn xin phép: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsUpdatingLeave(false)
+    }
+  }
+
+  async function handleDeleteLeaveRequest(lr) {
+    if (!window.confirm(`Xóa đơn xin nghỉ ngày ${formatVNDate(lr.leave_date)} (${lr.session_label})?`)) return
+    setDeletingLeaveId(lr.id)
+    setErrorMsg('')
+    setStatusBanner('')
+    try {
+      const { data, error } = await supabase.rpc('delete_leave_request_member', {
+        p_class_code: initialCode,
+        p_student_id: Number(selectedStudentId),
+        p_password: passwordInput.trim(),
+        p_request_id: Number(lr.id),
+      })
+      if (error) throw error
+      if (!data?.ok) {
+        setErrorMsg(data?.error || 'Không xóa được đơn xin phép.')
+        return
+      }
+      setLeaveRequests((prev) => prev.filter((item) => item.id !== lr.id))
+      if (editingLeaveId === lr.id) handleCancelEditLeave()
+      setStatusBanner('Đã xóa đơn xin phép (điểm danh có phép nếu đã duyệt vẫn được giữ nguyên).')
+    } catch (err) {
+      setErrorMsg('Lỗi xóa đơn xin phép: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setDeletingLeaveId(null)
     }
   }
 
@@ -711,6 +798,9 @@ export default function MemberDashboard({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {leaveRequests.map((lr) => {
                   const stBadge = statusBadgeMap[lr.status] || statusBadgeMap.PENDING
+                  const isPending = lr.status === 'PENDING'
+                  const isEditingThis = editingLeaveId === lr.id
+
                   return (
                     <div
                       key={lr.id}
@@ -722,28 +812,105 @@ export default function MemberDashboard({
                         fontSize: '13.5px',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <div>
-                          <strong>Nghỉ ngày {formatVNDate(lr.leave_date)}</strong> · <strong>{lr.session_label}</strong>
-                        </div>
-                        <span
-                          style={{
-                            padding: '3px 10px',
-                            borderRadius: '999px',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            background: stBadge.bg,
-                            color: stBadge.color,
-                          }}
-                        >
-                          {stBadge.label}
-                        </span>
-                      </div>
-                      <div style={{ marginTop: '4px', color: '#334155' }}>Lý do: {lr.reason}</div>
-                      {lr.teacher_note && (
-                        <div style={{ marginTop: '4px', fontSize: '12.5px', color: '#0369a1' }}>
-                          Lời nhắn GVCN: {lr.teacher_note}
-                        </div>
+                      {isEditingThis ? (
+                        <form onSubmit={(e) => handleSaveEditLeave(e, lr)} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <strong style={{ color: '#0f766e' }}>✏️ Sửa đơn xin phép</strong>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+                            <label style={{ fontSize: '13px', fontWeight: 600 }}>Ngày nghỉ:</label>
+                            <input
+                              type="date"
+                              value={editLeaveDate}
+                              onChange={(e) => setEditLeaveDate(e.target.value)}
+                              required
+                              style={{ padding: '6px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff' }}
+                            />
+                            <label style={{ fontSize: '13px', fontWeight: 600 }}>Buổi:</label>
+                            <select
+                              value={editLeaveSession}
+                              onChange={(e) => setEditLeaveSession(e.target.value)}
+                              style={{ padding: '6px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontWeight: 600 }}
+                            >
+                              <option value="Buổi sáng">Buổi sáng</option>
+                              <option value="Buổi chiều">Buổi chiều</option>
+                              <option value="Cả ngày">Cả ngày</option>
+                            </select>
+                          </div>
+                          <textarea
+                            rows={2}
+                            className="bulk-textarea"
+                            value={editLeaveReason}
+                            onChange={(e) => setEditLeaveReason(e.target.value)}
+                            placeholder="Lý do xin nghỉ học *"
+                            required
+                          />
+                          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                            <button type="submit" className="primary-btn" disabled={isUpdatingLeave || !editLeaveReason.trim()} style={{ padding: '6px 12px', fontSize: '12.5px' }}>
+                              {isUpdatingLeave ? 'Đang lưu...' : '💾 Lưu đơn'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelEditLeave}
+                              style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontSize: '12.5px' }}
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <div>
+                              <strong>Nghỉ ngày {formatVNDate(lr.leave_date)}</strong> · <strong>{lr.session_label}</strong>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  padding: '3px 10px',
+                                  borderRadius: '999px',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  background: stBadge.bg,
+                                  color: stBadge.color,
+                                }}
+                              >
+                                {stBadge.label}
+                              </span>
+                              {isPending && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditLeave(lr)}
+                                  style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #0284c7',
+                                    background: '#e0f2fe',
+                                    color: '#0369a1',
+                                    cursor: 'pointer',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  ✏️ Sửa
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="danger-link"
+                                disabled={deletingLeaveId === lr.id}
+                                onClick={() => handleDeleteLeaveRequest(lr)}
+                                style={{ fontSize: '12px' }}
+                              >
+                                {deletingLeaveId === lr.id ? 'Đang xóa...' : 'Xóa'}
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ marginTop: '4px', color: '#334155' }}>Lý do: {lr.reason}</div>
+                          {lr.teacher_note && (
+                            <div style={{ marginTop: '4px', fontSize: '12.5px', color: '#0369a1' }}>
+                              Lời nhắn GVCN: {lr.teacher_note}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   )
