@@ -50,55 +50,354 @@ function getGraderLabel(log, userNameMap = {}) {
   return 'Ban cán sự / GVCN'
 }
 
-function parseSessionCount(sessionLabel) {
-  const match = String(sessionLabel || '').match(/\d+/)
-  const num = match ? Number(match[0]) : 1
-  return num >= 1 && num <= 5 ? num : 1
-}
-
-function extractFormFieldsFromStoredLeave(lr, defaultStudentName = '') {
-  const rawReason = String(lr?.reason || '')
-  const lines = rawReason.split(/\r?\n/)
-  let schoolName = ''
-  let className = ''
-  let parentName = ''
-  let studentName = defaultStudentName
-  let reasonText = rawReason
-  let placeName = ''
-  let signName = ''
-
-  for (const line of lines) {
-    const clean = line.trim()
-    if (clean.startsWith('Trường:')) {
-      schoolName = clean.replace('Trường:', '').trim()
-    } else if (clean.startsWith('Lớp:')) {
-      className = clean.replace('Lớp:', '').trim()
-    } else if (clean.startsWith('Người làm đơn:')) {
-      parentName = clean.replace('Người làm đơn:', '').trim()
-    } else if (clean.startsWith('Phụ huynh em:')) {
-      const part = clean.replace('Phụ huynh em:', '').trim()
-      const parts = part.split(', lớp ')
-      studentName = (parts[0] || '').trim()
-      if (parts[1]) className = parts[1].trim()
-    } else if (clean.startsWith('Lý do:')) {
-      reasonText = clean.replace('Lý do:', '').trim()
-    } else if (clean.startsWith('Nơi làm đơn:')) {
-      const part = clean.replace('Nơi làm đơn:', '').trim()
-      placeName = part.split('·')[0].trim()
-    } else if (clean.startsWith('Ký tên:')) {
-      signName = clean.replace('Ký tên:', '').trim()
-    }
+function getWeekBucket(ymd) {
+  const clean = String(ymd || '').slice(0, 10)
+  const [y, m, d] = clean.split('-').map(Number)
+  if (!y || !m || !d) {
+    return { key: clean || 'unknown', label: clean || '—', sortKey: clean || '' }
   }
+  const dt = new Date(y, m - 1, d)
+  const dayOfWeek = dt.getDay() // 0 = CN, 1 = T2 ... 6 = T7
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+  const monday = new Date(y, m - 1, d + diffToMonday)
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6)
+
+  const mStr = `${String(monday.getDate()).padStart(2, '0')}/${String(monday.getMonth() + 1).padStart(2, '0')}`
+  const sStr = `${String(sunday.getDate()).padStart(2, '0')}/${String(sunday.getMonth() + 1).padStart(2, '0')}`
+  const sortKey = toLocalYMD(monday)
 
   return {
-    schoolName,
-    className,
-    parentName,
-    studentName: studentName || defaultStudentName,
-    reasonText,
-    placeName,
-    signName,
+    key: `W_${sortKey}`,
+    label: `${mStr}–${sStr}`,
+    fullLabel: `Tuần ${mStr} đến ${sStr}/${sunday.getFullYear()}`,
+    sortKey,
   }
+}
+
+function getMonthBucket(ymd) {
+  const clean = String(ymd || '').slice(0, 10)
+  const [y, m] = clean.split('-')
+  if (!y || !m) {
+    return { key: clean || 'unknown', label: clean || '—', fullLabel: clean || '—', sortKey: clean || '' }
+  }
+  const mNum = Number(m)
+  return {
+    key: `M_${y}_${m}`,
+    label: `T${mNum}/${y.slice(-2)}`,
+    fullLabel: `Tháng ${mNum}/${y}`,
+    sortKey: `${y}-${m}-01`,
+  }
+}
+
+function PersonalProgressChart({ scoreLogs }) {
+  const [periodMode, setPeriodMode] = useState('week') // 'week' | 'month'
+  const [activeBucketKey, setActiveBucketKey] = useState('')
+
+  const buckets = useMemo(() => {
+    const map = new Map()
+    for (const log of scoreLogs) {
+      const ymd = String(log?.score_date || '').slice(0, 10)
+      if (!ymd) continue
+      const b = periodMode === 'month' ? getMonthBucket(ymd) : getWeekBucket(ymd)
+      if (!map.has(b.key)) {
+        map.set(b.key, {
+          key: b.key,
+          label: b.label,
+          fullLabel: b.fullLabel,
+          sortKey: b.sortKey,
+          plus: 0,
+          minus: 0,
+          total: 0,
+          count: 0,
+        })
+      }
+      const item = map.get(b.key)
+      const pts = getLogPoints(log)
+      if (pts > 0) item.plus += pts
+      else if (pts < 0) item.minus += pts
+      item.total += pts
+      item.count += 1
+    }
+
+    const sorted = Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+    return sorted.map((item, idx) => {
+      const prevTotal = idx > 0 ? sorted[idx - 1].total : null
+      const delta = prevTotal !== null ? item.total - prevTotal : null
+      return { ...item, prevTotal, delta }
+    })
+  }, [scoreLogs, periodMode])
+
+  const selectedBucket = useMemo(() => {
+    if (buckets.length === 0) return null
+    if (activeBucketKey) {
+      const found = buckets.find((b) => b.key === activeBucketKey)
+      if (found) return found
+    }
+    return buckets[buckets.length - 1]
+  }, [buckets, activeBucketKey])
+
+  const svgWidth = Math.max(460, buckets.length * 88 + 70)
+  const svgHeight = 220
+  const padLeft = 44
+  const padRight = 24
+  const padTop = 26
+  const padBottom = 38
+  const plotW = svgWidth - padLeft - padRight
+  const plotH = svgHeight - padTop - padBottom
+
+  const rawValues = buckets.map((b) => b.total)
+  const maxVal = Math.max(10, ...rawValues, 0)
+  const minVal = Math.min(0, ...rawValues)
+  const span = Math.max(10, maxVal - minVal)
+
+  function yForValue(val) {
+    return padTop + ((maxVal - val) / span) * plotH
+  }
+
+  const zeroY = yForValue(0)
+  const slotW = buckets.length > 0 ? plotW / buckets.length : plotW
+  const barW = Math.min(36, Math.max(18, slotW * 0.46))
+
+  const linePoints = buckets
+    .map((b, idx) => {
+      const cx = padLeft + idx * slotW + slotW / 2
+      const cy = yForValue(b.total)
+      return `${cx},${cy}`
+    })
+    .join(' ')
+
+  return (
+    <div className="panel" style={{ marginBottom: '18px', borderLeft: '4px solid #7c3aed' }}>
+      <div className="sub-nav" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <h3 style={{ margin: 0, color: '#5b21b6' }}>
+            📈 Biểu đồ tiến bộ rèn luyện cá nhân ({periodMode === 'week' ? 'Theo tuần' : 'Theo tháng'})
+          </h3>
+          <p className="subtitle" style={{ margin: '4px 0 0' }}>
+            Theo dõi xu hướng tăng/giảm điểm qua từng {periodMode === 'week' ? 'tuần' : 'tháng'}
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '6px' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setPeriodMode('week')
+              setActiveBucketKey('')
+            }}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: periodMode === 'week' ? '1px solid #7c3aed' : '1px solid #cbd5e1',
+              background: periodMode === 'week' ? '#7c3aed' : '#ffffff',
+              color: periodMode === 'week' ? '#ffffff' : '#334155',
+            }}
+          >
+            Theo tuần
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPeriodMode('month')
+              setActiveBucketKey('')
+            }}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: periodMode === 'month' ? '1px solid #7c3aed' : '1px solid #cbd5e1',
+              background: periodMode === 'month' ? '#7c3aed' : '#ffffff',
+              color: periodMode === 'month' ? '#ffffff' : '#334155',
+            }}
+          >
+            Theo tháng
+          </button>
+        </div>
+      </div>
+
+      {buckets.length === 0 ? (
+        <div style={{ fontSize: '13.5px', color: '#64748b', padding: '8px 0' }}>
+          Chưa có dữ liệu điểm rèn luyện để vẽ biểu đồ.
+        </div>
+      ) : (
+        <>
+          <div style={{ overflowX: 'auto', paddingBottom: '4px' }}>
+            <svg
+              width={svgWidth}
+              height={svgHeight}
+              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+              style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
+            >
+              {/* Đường mốc 0 */}
+              <line
+                x1={padLeft}
+                y1={zeroY}
+                x2={svgWidth - padRight}
+                y2={zeroY}
+                stroke="#94a3b8"
+                strokeDasharray="4 3"
+                strokeWidth="1.2"
+              />
+              <text x={padLeft - 8} y={zeroY + 4} textAnchor="end" fontSize="11" fill="#64748b" fontWeight="600">
+                0đ
+              </text>
+
+              {/* Mức cao nhất */}
+              <line
+                x1={padLeft}
+                y1={padTop}
+                x2={svgWidth - padRight}
+                y2={padTop}
+                stroke="#e2e8f0"
+                strokeWidth="1"
+              />
+              <text x={padLeft - 8} y={padTop + 4} textAnchor="end" fontSize="11" fill="#64748b" fontWeight="600">
+                {maxVal > 0 ? `+${maxVal}` : maxVal}
+              </text>
+
+              {/* Cột điểm từng tuần/tháng */}
+              {buckets.map((b, idx) => {
+                const cx = padLeft + idx * slotW + slotW / 2
+                const cy = yForValue(b.total)
+                const isPositive = b.total >= 0
+                const barTop = isPositive ? cy : zeroY
+                const barHeight = Math.max(3, Math.abs(zeroY - cy))
+                const isSelected = selectedBucket?.key === b.key
+
+                let fillColor = '#0284c7'
+                if (!isPositive) fillColor = '#dc2626'
+                else if (b.delta !== null && b.delta > 0) fillColor = '#16a34a'
+                else if (b.delta !== null && b.delta < 0) fillColor = '#d97706'
+
+                return (
+                  <g
+                    key={b.key}
+                    onClick={() => setActiveBucketKey(b.key)}
+                    onMouseEnter={() => setActiveBucketKey(b.key)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    {isSelected && (
+                      <rect
+                        x={cx - slotW / 2 + 2}
+                        y={padTop - 10}
+                        width={Math.max(20, slotW - 4)}
+                        height={plotH + 14}
+                        rx="8"
+                        fill="#f5f3ff"
+                      />
+                    )}
+                    <rect
+                      x={cx - barW / 2}
+                      y={barTop}
+                      width={barW}
+                      height={barHeight}
+                      rx="5"
+                      fill={fillColor}
+                      opacity={isSelected ? 1 : 0.85}
+                    />
+                    <text
+                      x={cx}
+                      y={isPositive ? cy - 7 : cy + 14}
+                      textAnchor="middle"
+                      fontSize="11.5"
+                      fontWeight="700"
+                      fill={isPositive ? '#0f172a' : '#b91c1c'}
+                    >
+                      {b.total > 0 ? `+${b.total}` : b.total}
+                    </text>
+                    <text
+                      x={cx}
+                      y={svgHeight - 12}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight={isSelected ? '700' : '600'}
+                      fill={isSelected ? '#5b21b6' : '#475569'}
+                    >
+                      {b.label}
+                    </text>
+                  </g>
+                )
+              })}
+
+              {/* Đường nối xu hướng */}
+              {buckets.length > 1 && (
+                <polyline
+                  fill="none"
+                  stroke="#7c3aed"
+                  strokeWidth="2.2"
+                  points={linePoints}
+                />
+              )}
+              {buckets.map((b, idx) => {
+                const cx = padLeft + idx * slotW + slotW / 2
+                const cy = yForValue(b.total)
+                const isSelected = selectedBucket?.key === b.key
+                return (
+                  <circle
+                    key={`dot-${b.key}`}
+                    cx={cx}
+                    cy={cy}
+                    r={isSelected ? 5.5 : 4}
+                    fill="#ffffff"
+                    stroke="#7c3aed"
+                    strokeWidth="2.2"
+                    pointerEvents="none"
+                  />
+                )
+              })}
+            </svg>
+          </div>
+
+          {selectedBucket && (
+            <div
+              style={{
+                marginTop: '8px',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                fontSize: '13px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '12px',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <strong>{selectedBucket.fullLabel}:</strong>{' '}
+                <strong style={{ color: selectedBucket.total >= 0 ? '#15803d' : '#b91c1c' }}>
+                  {selectedBucket.total > 0 ? `+${selectedBucket.total}` : selectedBucket.total}đ
+                </strong>{' '}
+                (Cộng +{selectedBucket.plus} · Trừ {selectedBucket.minus} · {selectedBucket.count} lượt)
+              </div>
+              {selectedBucket.delta !== null ? (
+                <div
+                  style={{
+                    fontWeight: 700,
+                    color: selectedBucket.delta >= 0 ? '#15803d' : '#b91c1c',
+                  }}
+                >
+                  {selectedBucket.delta > 0
+                    ? `▲ Tăng +${selectedBucket.delta}đ so với kỳ trước`
+                    : selectedBucket.delta < 0
+                    ? `▼ Giảm ${selectedBucket.delta}đ so với kỳ trước`
+                    : '— Bằng điểm kỳ trước'}
+                </div>
+              ) : (
+                <div style={{ color: '#64748b' }}>Mốc đầu tiên</div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 export default function MemberDashboard({
@@ -1078,6 +1377,8 @@ export default function MemberDashboard({
               </table>
             </div>
           </div>
+
+          <PersonalProgressChart scoreLogs={scoreLogs} />
 
           <div className="panel" style={{ marginBottom: '18px', borderLeft: '4px solid #0f766e' }}>
             <h3 style={{ marginTop: 0, color: '#0f766e' }}>📝 Đơn xin phép nghỉ học đã gửi ({leaveRequests.length})</h3>
