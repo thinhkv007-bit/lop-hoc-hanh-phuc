@@ -230,6 +230,40 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [message, setMessage] = useState('')
 
   const [checkUpdateDate, setCheckUpdateDate] = useState(() => toLocalYMD())
+  const [classOffDays, setClassOffDays] = useState([])
+
+  useEffect(() => {
+    if (!activeClass?.id) {
+      setClassOffDays([])
+      return
+    }
+    try {
+      const raw = localStorage.getItem(`lhhp_class_off_days_${activeClass.id}`)
+      const parsed = raw ? JSON.parse(raw) : []
+      setClassOffDays(Array.isArray(parsed) ? parsed : [])
+    } catch {
+      setClassOffDays([])
+    }
+  }, [activeClass?.id])
+
+  function handleToggleClassOffDay(dateKey) {
+    if (!activeClass?.id || !dateKey) return
+    setClassOffDays((prev) => {
+      const exists = prev.includes(dateKey)
+      const next = exists ? prev.filter((d) => d !== dateKey) : [...prev, dateKey]
+      try {
+        localStorage.setItem(`lhhp_class_off_days_${activeClass.id}`, JSON.stringify(next))
+      } catch {
+        // Bỏ qua nếu trình duyệt chặn localStorage
+      }
+      setMessage(
+        exists
+          ? `Đã bỏ đánh dấu ngày nghỉ cho ngày ${formatVNDate(dateKey)} (Lớp ${activeClass.name}).`
+          : `Đã đánh dấu ngày ${formatVNDate(dateKey)}: Hôm nay lớp nghỉ (Lớp ${activeClass.name}).`
+      )
+      return next
+    })
+  }
   const [lockDateInput, setLockDateInput] = useState('')
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
   const [isSavingBanner, setIsSavingBanner] = useState(false)
@@ -1759,6 +1793,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     }
   })
   const incompleteGroups = groupUpdateStatuses.filter((g) => !g.isComplete)
+  const isClassOffOnTargetDate = classOffDays.includes(targetKey)
 
   async function handleCopyMissingGroupReminder() {
     if (incompleteGroups.length === 0) return
@@ -2176,19 +2211,40 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
               className="panel"
               style={{
                 marginBottom: '18px', padding: '14px 16px',
-                borderLeft: incompleteGroups.length > 0 ? '4px solid #dc2626' : '4px solid #16a34a',
-                background: incompleteGroups.length > 0 ? '#fff5f5' : '#f0fdf4',
+                borderLeft: isClassOffOnTargetDate
+                  ? '4px solid #64748b'
+                  : incompleteGroups.length > 0
+                  ? '4px solid #dc2626'
+                  : '4px solid #16a34a',
+                background: isClassOffOnTargetDate
+                  ? '#f8fafc'
+                  : incompleteGroups.length > 0
+                  ? '#fff5f5'
+                  : '#f0fdf4',
               }}
             >
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: isClassOffOnTargetDate ? 0 : '10px' }}>
                 <div>
-                  <strong style={{ fontSize: '15px', color: incompleteGroups.length > 0 ? '#991b1b' : '#15803d' }}>
-                    {incompleteGroups.length > 0
+                  <strong
+                    style={{
+                      fontSize: '15px',
+                      color: isClassOffOnTargetDate
+                        ? '#334155'
+                        : incompleteGroups.length > 0
+                        ? '#991b1b'
+                        : '#15803d',
+                    }}
+                  >
+                    {isClassOffOnTargetDate
+                      ? `🏖️ Hôm nay lớp nghỉ (${formatVNDate(targetKey)})`
+                      : incompleteGroups.length > 0
                       ? `🔔 Cảnh báo: Còn ${incompleteGroups.length}/${groupCount} tổ chưa cập nhật đủ dữ liệu ngày ${formatVNDate(targetKey)}`
                       : `✅ Đủ dữ liệu: Tất cả ${groupCount}/${groupCount} tổ đã cập nhật xong ngày ${formatVNDate(targetKey)}`}
                   </strong>
                   <div style={{ fontSize: '13px', color: '#475569', marginTop: '2px' }}>
-                    Kiểm tra trước hoặc trong 15 phút đầu giờ sáng để nhắc tổ trưởng cập nhật từ sổ theo dõi của tổ.
+                    {isClassOffOnTargetDate
+                      ? 'Ngày nghỉ của lớp — không tính chỉ tiêu cập nhật điểm danh và chấm điểm.'
+                      : 'Kiểm tra trước hoặc trong 15 phút đầu giờ sáng để nhắc tổ trưởng cập nhật từ sổ theo dõi của tổ.'}
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
@@ -2224,30 +2280,49 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                     }}
                     style={{ padding: '5px 9px', borderRadius: '7px', border: '1px solid #0284c7', background: '#ffffff', fontWeight: 600 }}
                   />
-                  {incompleteGroups.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleClassOffDay(targetKey)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '8px',
+                      border: isClassOffOnTargetDate ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                      background: isClassOffOnTargetDate ? '#e0f2fe' : '#ffffff',
+                      color: isClassOffOnTargetDate ? '#0369a1' : '#334155',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {isClassOffOnTargetDate ? '↩️ Bỏ đánh dấu nghỉ' : '🏖️ Đánh dấu ngày nghỉ'}
+                  </button>
+                  {!isClassOffOnTargetDate && incompleteGroups.length > 0 && (
                     <button type="button" onClick={handleCopyMissingGroupReminder} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>
                       📋 Sao chép nhắc Zalo
                     </button>
                   )}
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-                {groupUpdateStatuses.map((g) => (
-                  <div key={g.groupNumber} style={{ background: '#ffffff', border: g.isComplete ? '1px solid #86efac' : '1px solid #fca5a5', borderRadius: '8px', padding: '9px 12px', fontSize: '13px' }}>
-                    <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
-                      Tổ {g.groupNumber} <span style={{ fontWeight: 500, color: '#64748b' }}>{g.leaderNames.length > 0 ? `(${g.leaderNames.join(', ')})` : '(Chưa gán tổ trưởng)'}</span>
+
+              {!isClassOffOnTargetDate && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+                  {groupUpdateStatuses.map((g) => (
+                    <div key={g.groupNumber} style={{ background: '#ffffff', border: g.isComplete ? '1px solid #86efac' : '1px solid #fca5a5', borderRadius: '8px', padding: '9px 12px', fontSize: '13px' }}>
+                      <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                        Tổ {g.groupNumber} <span style={{ fontWeight: 500, color: '#64748b' }}>{g.leaderNames.length > 0 ? `(${g.leaderNames.join(', ')})` : '(Chưa gán tổ trưởng)'}</span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <span style={{ color: g.hasAttendanceUpdated ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+                          {g.hasAttendanceUpdated ? '✓ Điểm danh: Đã cập nhật' : '✗ Điểm danh: Chưa cập nhật'}
+                        </span>
+                        <span style={{ color: g.hasScoreUpdated ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+                          {g.hasScoreUpdated ? `✓ Chấm điểm: Đã nhập (${g.groupScoreCount} lượt)` : '✗ Chấm điểm: Chưa nhập'}
+                        </span>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ color: g.hasAttendanceUpdated ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
-                        {g.hasAttendanceUpdated ? '✓ Điểm danh: Đã cập nhật' : '✗ Điểm danh: Chưa cập nhật'}
-                      </span>
-                      <span style={{ color: g.hasScoreUpdated ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
-                        {g.hasScoreUpdated ? `✓ Chấm điểm: Đã nhập (${g.groupScoreCount} lượt)` : '✗ Chấm điểm: Chưa nhập'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
