@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { createClient } from '@supabase/supabase-js'
 import { supabase } from './supabaseClient'
+import ClassPresentationModal from './ClassPresentationModal'
 
 const MAX_ANN_IMAGES = 4
 
@@ -268,6 +269,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
   const [isSavingBanner, setIsSavingBanner] = useState(false)
   const [isCloningCriteria, setIsCloningCriteria] = useState(false)
+  const [showPresentationModal, setShowPresentationModal] = useState(false)
 
   const [attViewMode, setAttViewMode] = useState('DAY')
   const [attSummaryRange, setAttSummaryRange] = useState('THIS_WEEK')
@@ -2189,6 +2191,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
               {activeClass && currentClassCode && (
                 <button type="button" className="primary-btn" onClick={() => handleCopyClassLink(activeClass)}>🔗 Sao chép link gửi lớp</button>
               )}
+              {activeClass && students.length > 0 && (
+  <button
+    type="button"
+    className="nav-back-btn"
+    onClick={() => setShowPresentationModal(true)}
+    style={{ borderColor: '#0284c7', color: '#0369a1', fontWeight: 700 }}
+  >
+    🎬 Trình chiếu sinh hoạt lớp
+  </button>
+)}
               {allClasses.length > 0 && (
                 <select
                   value={activeClass?.id || ''}
@@ -3756,6 +3768,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           </div>
         </>
       )}
+      <ClassPresentationModal
+        isOpen={showPresentationModal}
+        onClose={() => setShowPresentationModal(false)}
+        className={currentClassName}
+        schoolYear={currentSchoolYear}
+        groupCount={groupCount}
+        students={students}
+        scoreLogs={scoreLogs}
+        attendanceLogs={attendanceLogs}
+      />
     </section>
   )
 }
