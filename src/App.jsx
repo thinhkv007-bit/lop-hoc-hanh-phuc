@@ -1446,7 +1446,14 @@ function App() {
           const y = now.getFullYear()
           const autoSchoolYear = now.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`
           const displayYear = activeClassInfo.school_year || sharedClassInfo?.school_year || autoSchoolYear
-          return `LỚP HỌC HẠNH PHÚC © ${displayYear}`
+          return (
+            <>
+              <div>LỚP HỌC HẠNH PHÚC © {displayYear}</div>
+              <div style={{ fontSize: '12.5px', opacity: 0.88, marginTop: '3px' }}>
+                Xây dựng &amp; phát triển: <strong>GV Phan Xuân Thu</strong> – Trường TH&amp;THCS Đại Quang
+              </div>
+            </>
+          )
         })()}
       </footer>
     </div>
