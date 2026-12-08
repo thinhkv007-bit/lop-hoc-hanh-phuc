@@ -3817,7 +3817,11 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
         const dateMatch = rawReason.match(/(ngày\s+\d+\s+tháng\s+\d+\s+năm\s+\d{4})/i)
         const signMatch = rawReason.match(/Ký tên:\s*(.+?)$/i)
 
-        const schoolName = schoolMatch ? schoolMatch[1].trim() : 'Tiểu học và trung học Đại Quang'
+        const rawSchool = schoolMatch ? schoolMatch[1].trim() : 'Tiểu học và Trung học cơ sở Đại Quang'
+        const schoolName = rawSchool.replace(
+          /^(tiểu học và trung học)\s+(đại quang)/i,
+          '$1 cơ sở $2'
+        )
         const classLabel = classMatch ? classMatch[1].trim() : (currentClassName || '')
         const parentName = parentMatch ? parentMatch[1].trim() : '........................................'
         const studentName = studentMatch ? studentMatch[1].trim() : (st?.full_name || `HS #${viewingLeaveRequest.student_id}`)
