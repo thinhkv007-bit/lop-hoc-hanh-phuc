@@ -224,6 +224,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [leaveRequests, setLeaveRequests] = useState([])
   const [leaveFilter, setLeaveFilter] = useState('PENDING')
   const [reviewingLeaveId, setReviewingLeaveId] = useState(null)
+  const [viewingLeaveRequest, setViewingLeaveRequest] = useState(null)
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
   const [replyDraftText, setReplyDraftText] = useState('')
   const [isSendingReply, setIsSendingReply] = useState(false)
@@ -2192,15 +2193,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 <button type="button" className="primary-btn" onClick={() => handleCopyClassLink(activeClass)}>🔗 Sao chép link gửi lớp</button>
               )}
               {activeClass && students.length > 0 && (
-  <button
-    type="button"
-    className="nav-back-btn"
-    onClick={() => setShowPresentationModal(true)}
-    style={{ borderColor: '#0284c7', color: '#0369a1', fontWeight: 700 }}
-  >
-    🎬 Trình chiếu sinh hoạt lớp
-  </button>
-)}
+                <button
+                  type="button"
+                  className="nav-back-btn"
+                  onClick={() => setShowPresentationModal(true)}
+                  style={{ borderColor: '#0284c7', color: '#0369a1', fontWeight: 700 }}
+                >
+                  🎬 Trình chiếu sinh hoạt lớp
+                </button>
+              )}
               {allClasses.length > 0 && (
                 <select
                   value={activeClass?.id || ''}
@@ -2833,7 +2834,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                       </div>
 
                       {reqItem.status === 'PENDING' ? (
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                           <button
                             type="button"
                             className="primary-btn"
@@ -2851,20 +2852,54 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           >
                             ✕ Từ chối
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setViewingLeaveRequest(reqItem)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #0284c7',
+                              background: '#e0f2fe',
+                              color: '#0369a1',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            📄 Xem đơn
+                          </button>
                         </div>
                       ) : (
-                        <span
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '999px',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            background: reqItem.status === 'APPROVED' ? '#dcfce7' : '#fee2e2',
-                            color: reqItem.status === 'APPROVED' ? '#15803d' : '#b91c1c',
-                          }}
-                        >
-                          {reqItem.status === 'APPROVED' ? '✓ Đã duyệt (P)' : '✕ Đã từ chối'}
-                        </span>
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              background: reqItem.status === 'APPROVED' ? '#dcfce7' : '#fee2e2',
+                              color: reqItem.status === 'APPROVED' ? '#15803d' : '#b91c1c',
+                            }}
+                          >
+                            {reqItem.status === 'APPROVED' ? '✓ Đã duyệt (P)' : '✕ Đã từ chối'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setViewingLeaveRequest(reqItem)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #0284c7',
+                              background: '#e0f2fe',
+                              color: '#0369a1',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            📄 Xem đơn
+                          </button>
+                        </div>
                       )}
                     </div>
                   )
@@ -3768,6 +3803,105 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           </div>
         </>
       )}
+
+      {viewingLeaveRequest && (() => {
+        const st = getStudentInfo(viewingLeaveRequest.student_id)
+        const rawReason = String(viewingLeaveRequest.reason || '').trim()
+        const placeMatch = rawReason.match(/Nơi làm đơn:\s*([^·\n]+)/i)
+        const dateMatch = rawReason.match(/(ngày\s+\d+\s+tháng\s+\d+\s+năm\s+\d{4})/i)
+        const signMatch = rawReason.match(/Ký tên:\s*(.+)$/i)
+        const placeText = placeMatch ? placeMatch[1].trim() : 'Hà Nha'
+        const dateText = dateMatch ? dateMatch[1].trim() : `ngày ${formatVNDate(viewingLeaveRequest.leave_date)}`
+        const signerText = signMatch ? signMatch[1].trim() : (st?.full_name || '')
+
+        return (
+          <div
+            className="login-modal"
+            onClick={() => setViewingLeaveRequest(null)}
+            style={{ zIndex: 999 }}
+          >
+            <div
+              className="login-box"
+              onClick={(e) => e.stopPropagation()}
+              style={{ maxWidth: '640px', width: '94%', textAlign: 'left', maxHeight: '90vh', overflowY: 'auto' }}
+            >
+              <button
+                type="button"
+                className="close-button"
+                onClick={() => setViewingLeaveRequest(null)}
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+
+              <div style={{ textAlign: 'center', marginBottom: '14px', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>
+                <div style={{ fontWeight: 700, fontSize: '13px', textTransform: 'uppercase' }}>
+                  Cộng hòa xã hội chủ nghĩa Việt Nam
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '13px' }}>
+                  Độc lập – Tự do – Hạnh phúc
+                </div>
+                <h2 style={{ margin: '10px 0 2px', fontSize: '18px' }}>
+                  ĐƠN XIN PHÉP NGHỈ HỌC
+                </h2>
+                <div style={{ fontSize: '13px', color: '#475569' }}>
+                  Lớp {currentClassName} · Năm học {currentSchoolYear}
+                </div>
+              </div>
+
+              <div style={{ fontSize: '14px', lineHeight: 1.6, color: '#0f172a' }}>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>Học sinh xin nghỉ:</strong> {st?.full_name || `HS #${viewingLeaveRequest.student_id}`}
+                  {st?.group_number ? ` · Tổ ${st.group_number}` : ''}
+                </p>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>Thời gian nghỉ:</strong> {formatVNDate(viewingLeaveRequest.leave_date)} · <strong>{viewingLeaveRequest.session_label}</strong>
+                </p>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>Trạng thái duyệt:</strong>{' '}
+                  {viewingLeaveRequest.status === 'APPROVED'
+                    ? '✓ Đã duyệt (khớp P)'
+                    : viewingLeaveRequest.status === 'REJECTED'
+                    ? '✕ Đã từ chối'
+                    : '⏳ Chờ duyệt'}
+                </p>
+                <div
+                  style={{
+                    marginTop: '10px',
+                    padding: '12px',
+                    borderRadius: '8px',
+                    background: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  <strong>Nội dung chi tiết trong đơn:</strong>
+                  <div style={{ marginTop: '6px' }}>{rawReason || 'Không có nội dung chi tiết.'}</div>
+                </div>
+
+                <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ textAlign: 'center', fontSize: '13.5px' }}>
+                    <div style={{ fontStyle: 'italic' }}>{placeText}, {dateText}</div>
+                    <div style={{ fontWeight: 700, marginTop: '4px' }}>Người làm đơn</div>
+                    <div style={{ marginTop: '24px', fontWeight: 700 }}>{signerText}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="back-button secondary"
+                  onClick={() => setViewingLeaveRequest(null)}
+                >
+                  Đóng lại
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
       <ClassPresentationModal
         isOpen={showPresentationModal}
         onClose={() => setShowPresentationModal(false)}
