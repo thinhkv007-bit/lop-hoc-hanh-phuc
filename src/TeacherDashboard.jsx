@@ -3807,12 +3807,24 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       {viewingLeaveRequest && (() => {
         const st = getStudentInfo(viewingLeaveRequest.student_id)
         const rawReason = String(viewingLeaveRequest.reason || '').trim()
-        const placeMatch = rawReason.match(/Nơi làm đơn:\s*([^·\n]+)/i)
+
+        const schoolMatch = rawReason.match(/Trường:\s*([^·\n]+?)(?=\s+(?:Lớp:|Người làm đơn:|Phụ huynh em:|Lý do:|Nơi làm đơn:|Ký tên:)|$)/i)
+        const classMatch = rawReason.match(/Lớp:\s*([^·\n]+?)(?=\s+(?:Người làm đơn:|Phụ huynh em:|Lý do:|Nơi làm đơn:|Ký tên:)|$)/i)
+        const parentMatch = rawReason.match(/Người làm đơn:\s*([^·\n]+?)(?=\s+(?:Phụ huynh em:|Lý do:|Nơi làm đơn:|Ký tên:)|$)/i)
+        const studentMatch = rawReason.match(/Phụ huynh em:\s*([^,\n]+?)(?=,\s*hiện đang học lớp|\s+(?:Lý do:|Nơi làm đơn:|Ký tên:)|$)/i)
+        const reasonMatch = rawReason.match(/Lý do:\s*([^·\n]+?)(?=\s+(?:Nơi làm đơn:|Ký tên:)|$)/i)
+        const placeMatch = rawReason.match(/Nơi làm đơn:\s*([^·\n]+?)(?=\s+ngày\s+\d+|\s+Ký tên:|$)/i)
         const dateMatch = rawReason.match(/(ngày\s+\d+\s+tháng\s+\d+\s+năm\s+\d{4})/i)
-        const signMatch = rawReason.match(/Ký tên:\s*(.+)$/i)
+        const signMatch = rawReason.match(/Ký tên:\s*(.+?)$/i)
+
+        const schoolName = schoolMatch ? schoolMatch[1].trim() : 'Tiểu học và trung học Đại Quang'
+        const classLabel = classMatch ? classMatch[1].trim() : (currentClassName || '')
+        const parentName = parentMatch ? parentMatch[1].trim() : '........................................'
+        const studentName = studentMatch ? studentMatch[1].trim() : (st?.full_name || `HS #${viewingLeaveRequest.student_id}`)
+        const reasonText = reasonMatch ? reasonMatch[1].trim() : (rawReason || '........................................')
         const placeText = placeMatch ? placeMatch[1].trim() : 'Hà Nha'
         const dateText = dateMatch ? dateMatch[1].trim() : `ngày ${formatVNDate(viewingLeaveRequest.leave_date)}`
-        const signerText = signMatch ? signMatch[1].trim() : (st?.full_name || '')
+        const signerText = signMatch ? signMatch[1].trim() : (parentMatch ? parentMatch[1].trim() : '')
 
         return (
           <div
@@ -3823,7 +3835,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             <div
               className="login-box"
               onClick={(e) => e.stopPropagation()}
-              style={{ maxWidth: '640px', width: '94%', textAlign: 'left', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{
+                maxWidth: '720px',
+                width: '95%',
+                textAlign: 'left',
+                maxHeight: '90vh',
+                overflowY: 'auto',
+                padding: '24px 28px',
+                background: '#ffffff',
+                color: '#0f172a',
+              }}
             >
               <button
                 type="button"
@@ -3834,61 +3855,71 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 ×
               </button>
 
-              <div style={{ textAlign: 'center', marginBottom: '14px', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>
-                <div style={{ fontWeight: 700, fontSize: '13px', textTransform: 'uppercase' }}>
-                  Cộng hòa xã hội chủ nghĩa Việt Nam
+              <div style={{ textAlign: 'center', marginBottom: '18px' }}>
+                <div style={{ fontWeight: 700, fontSize: '14px', textTransform: 'uppercase' }}>
+                  CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '13px' }}>
+                <div style={{ fontWeight: 700, fontSize: '14px', textDecoration: 'underline', marginTop: '2px' }}>
                   Độc lập – Tự do – Hạnh phúc
                 </div>
-                <h2 style={{ margin: '10px 0 2px', fontSize: '18px' }}>
-                  ĐƠN XIN PHÉP NGHỈ HỌC
+                <h2 style={{ margin: '14px 0 4px', fontSize: '20px', fontWeight: 800 }}>
+                  ĐƠN XIN PHÉP
                 </h2>
-                <div style={{ fontSize: '13px', color: '#475569' }}>
-                  Lớp {currentClassName} · Năm học {currentSchoolYear}
-                </div>
               </div>
 
-              <div style={{ fontSize: '14px', lineHeight: 1.6, color: '#0f172a' }}>
-                <p style={{ margin: '4px 0' }}>
-                  <strong>Học sinh xin nghỉ:</strong> {st?.full_name || `HS #${viewingLeaveRequest.student_id}`}
-                  {st?.group_number ? ` · Tổ ${st.group_number}` : ''}
-                </p>
-                <p style={{ margin: '4px 0' }}>
-                  <strong>Thời gian nghỉ:</strong> {formatVNDate(viewingLeaveRequest.leave_date)} · <strong>{viewingLeaveRequest.session_label}</strong>
-                </p>
-                <p style={{ margin: '4px 0' }}>
-                  <strong>Trạng thái duyệt:</strong>{' '}
-                  {viewingLeaveRequest.status === 'APPROVED'
-                    ? '✓ Đã duyệt (khớp P)'
-                    : viewingLeaveRequest.status === 'REJECTED'
-                    ? '✕ Đã từ chối'
-                    : '⏳ Chờ duyệt'}
-                </p>
-                <div
-                  style={{
-                    marginTop: '10px',
-                    padding: '12px',
-                    borderRadius: '8px',
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    whiteSpace: 'pre-wrap',
-                  }}
-                >
-                  <strong>Nội dung chi tiết trong đơn:</strong>
-                  <div style={{ marginTop: '6px' }}>{rawReason || 'Không có nội dung chi tiết.'}</div>
+              <div style={{ fontSize: '15px', lineHeight: 1.75, color: '#0f172a' }}>
+                <div>
+                  <strong>Kính gửi:</strong> - Ban Giám hiệu trường{' '}
+                  <span style={{ fontWeight: 600 }}>{schoolName}</span>
+                </div>
+                <div style={{ paddingLeft: '72px' }}>
+                  - Giáo viên chủ nhiệm đồng kính gửi giáo viên bộ môn lớp{' '}
+                  <span style={{ fontWeight: 600 }}>{classLabel}</span>
                 </div>
 
-                <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
-                  <div style={{ textAlign: 'center', fontSize: '13.5px' }}>
-                    <div style={{ fontStyle: 'italic' }}>{placeText}, {dateText}</div>
-                    <div style={{ fontWeight: 700, marginTop: '4px' }}>Người làm đơn</div>
-                    <div style={{ marginTop: '24px', fontWeight: 700 }}>{signerText}</div>
+                <div style={{ marginTop: '8px' }}>
+                  <strong>Tôi tên là:</strong>{' '}
+                  <span style={{ fontWeight: 600 }}>{parentName}</span>
+                </div>
+
+                <div>
+                  <strong>Phụ huynh em:</strong>{' '}
+                  <span style={{ fontWeight: 600 }}>{studentName}</span>
+                  {st?.group_number ? ` (Tổ ${st.group_number})` : ''}, hiện đang học lớp{' '}
+                  <span style={{ fontWeight: 600 }}>{classLabel}</span>.
+                </div>
+
+                <div>
+                  Hôm nay tôi làm đơn này xin phép cho con tôi được phép nghỉ học{' '}
+                  <strong>{viewingLeaveRequest.session_label}</strong> ngày{' '}
+                  <strong>{formatVNDate(viewingLeaveRequest.leave_date)}</strong>.
+                </div>
+
+                <div>
+                  <strong>Lý do:</strong>{' '}
+                  <span style={{ fontWeight: 600 }}>{reasonText}</span>
+                </div>
+
+                <p style={{ margin: '10px 0 6px' }}>
+                  Trong khoảng thời gian xin nghỉ học, gia đình chúng tôi sẽ nhắc nhở, đôn đốc con em ghi chép bài và học bài đầy đủ để không bị mất lượng kiến thức do nghỉ học.
+                </p>
+
+                <p style={{ margin: '6px 0 14px' }}>
+                  Tôi chân thành cảm ơn!
+                </p>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '12px' }}>
+                  <div style={{ textAlign: 'center', minWidth: '240px' }}>
+                    <div style={{ fontStyle: 'italic' }}>
+                      {placeText}, {dateText}
+                    </div>
+                    <div style={{ fontWeight: 700, marginTop: '6px' }}>Phụ huynh</div>
+                    <div style={{ marginTop: '28px', fontWeight: 700 }}>{signerText}</div>
                   </div>
                 </div>
               </div>
 
-              <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                 <button
                   type="button"
                   className="back-button secondary"
