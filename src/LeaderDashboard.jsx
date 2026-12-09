@@ -24,6 +24,7 @@ export default function LeaderDashboard({ currentUser }) {
   const [className, setClassName] = useState('7/5')
   const [lockedUntilDate, setLockedUntilDate] = useState('')
   const [students, setStudents] = useState([])
+  const [allClassStudents, setAllClassStudents] = useState([])
   const [criteria, setCriteria] = useState([])
   const [logs, setLogs] = useState([])
   const [loading, setLoading] = useState(true)
@@ -243,7 +244,7 @@ export default function LeaderDashboard({ currentUser }) {
     }
   }
 
-  async function loadLeaderData() {
+    async function loadLeaderData() {
     setLoading(true)
     setMessage('')
     try {
@@ -290,6 +291,13 @@ export default function LeaderDashboard({ currentUser }) {
         setSelectedStudentId(String(listSt[0].id))
       }
 
+      const { data: allStData } = await supabase
+        .from('students')
+        .select('*')
+        .eq('class_id', assignment.class_id)
+        .order('full_name', { ascending: true })
+      setAllClassStudents(allStData || [])
+
       const { data: criteriaData, error: crErr } = await supabase
         .from('scoring_criteria')
         .select('*')
@@ -312,6 +320,7 @@ export default function LeaderDashboard({ currentUser }) {
       setLoading(false)
     }
   }
+
 
   function formatDisplayDate(isoDate) {
     if (!isoDate) return ''
@@ -451,10 +460,13 @@ export default function LeaderDashboard({ currentUser }) {
     }
   }
 
-  function getStudentName(id) {
-    const st = students.find((s) => s.id === id)
+    function getStudentName(id) {
+    const st =
+      allClassStudents.find((s) => Number(s.id) === Number(id)) ||
+      students.find((s) => Number(s.id) === Number(id))
     return st ? st.full_name : `HS #${id}`
   }
+
 
   function getCriterionName(id) {
     const cr = criteria.find((c) => c.id === id)
