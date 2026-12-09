@@ -224,6 +224,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [leaveRequests, setLeaveRequests] = useState([])
   const [leaveFilter, setLeaveFilter] = useState('PENDING')
   const [reviewingLeaveId, setReviewingLeaveId] = useState(null)
+  const [deletingLeaveId, setDeletingLeaveId] = useState(null)
   const [viewingLeaveRequest, setViewingLeaveRequest] = useState(null)
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
   const [replyDraftText, setReplyDraftText] = useState('')
@@ -266,6 +267,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       return next
     })
   }
+
   const [lockDateInput, setLockDateInput] = useState('')
   const [isSavingLockDate, setIsSavingLockDate] = useState(false)
   const [isSavingBanner, setIsSavingBanner] = useState(false)
@@ -842,6 +844,34 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setMessage('Lỗi duyệt đơn: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setReviewingLeaveId(null)
+    }
+  }
+
+  async function handleDeleteLeaveRequest(reqItem) {
+    if (!reqItem?.id) return
+    const st = getStudentInfo(reqItem.student_id)
+    const stName = st?.full_name || `HS #${reqItem.student_id}`
+    const datePart = reqItem.leave_date ? ` ngày ${formatVNDate(reqItem.leave_date)}` : ''
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa đơn xin phép${datePart} của "${stName}" không?`)) return
+
+    setDeletingLeaveId(reqItem.id)
+    setMessage('')
+    try {
+      const { error } = await supabase
+        .from('leave_requests')
+        .delete()
+        .eq('id', reqItem.id)
+      if (error) throw error
+
+      setLeaveRequests((prev) => prev.filter((item) => item.id !== reqItem.id))
+      if (viewingLeaveRequest?.id === reqItem.id) {
+        setViewingLeaveRequest(null)
+      }
+      setMessage(`Đã xóa đơn xin phép${datePart} của "${stName}".`)
+    } catch (err) {
+      setMessage('Không thể xóa đơn xin phép: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setDeletingLeaveId(null)
     }
   }
 
@@ -2810,6 +2840,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 .filter((r) => (leaveFilter === 'PENDING' ? r.status === 'PENDING' : true))
                 .map((reqItem) => {
                   const st = getStudentInfo(reqItem.student_id)
+                  const isDeletingThis = deletingLeaveId === reqItem.id
                   return (
                     <div
                       key={reqItem.id}
@@ -2838,7 +2869,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           <button
                             type="button"
                             className="primary-btn"
-                            disabled={reviewingLeaveId === reqItem.id}
+                            disabled={reviewingLeaveId === reqItem.id || isDeletingThis}
                             onClick={() => handleReviewLeaveRequest(reqItem, 'APPROVED')}
                             style={{ padding: '6px 12px', fontSize: '13px', background: '#16a34a' }}
                           >
@@ -2846,7 +2877,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           </button>
                           <button
                             type="button"
-                            disabled={reviewingLeaveId === reqItem.id}
+                            disabled={reviewingLeaveId === reqItem.id || isDeletingThis}
                             onClick={() => handleReviewLeaveRequest(reqItem, 'REJECTED')}
                             style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #fca5a5', background: '#fee2e2', color: '#b91c1c', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
                           >
@@ -2867,6 +2898,23 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                             }}
                           >
                             📄 Xem đơn
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingLeaveId === reqItem.id || isDeletingThis}
+                            onClick={() => handleDeleteLeaveRequest(reqItem)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #dc2626',
+                              background: '#fee2e2',
+                              color: '#b91c1c',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {isDeletingThis ? 'Đang xóa...' : '🗑️ Xóa'}
                           </button>
                         </div>
                       ) : (
@@ -2898,6 +2946,23 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                             }}
                           >
                             📄 Xem đơn
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeletingThis}
+                            onClick={() => handleDeleteLeaveRequest(reqItem)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #dc2626',
+                              background: '#fee2e2',
+                              color: '#b91c1c',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {isDeletingThis ? 'Đang xóa...' : '🗑️ Xóa'}
                           </button>
                         </div>
                       )}
@@ -3819,8 +3884,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
 
         const rawSchool = schoolMatch ? schoolMatch[1].trim() : 'Tiểu học và Trung học cơ sở Đại Quang'
         const schoolName = rawSchool.replace(
-          /^(tiểu học và trung học)\s+(đại quang)/i,
-          '$1 cơ sở $2'
+          /^(tiểu học và)\s+(trung học)(\s+cơ sở)?\s+(đại quang)/i,
+          '$1 Trung học cơ sở Đại Quang'
         )
         const classLabel = classMatch ? classMatch[1].trim() : (currentClassName || '')
         const parentName = parentMatch ? parentMatch[1].trim() : '........................................'
@@ -3923,7 +3988,23 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 </div>
               </div>
 
-              <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={deletingLeaveId === viewingLeaveRequest.id}
+                  onClick={() => handleDeleteLeaveRequest(viewingLeaveRequest)}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #dc2626',
+                    background: '#fee2e2',
+                    color: '#b91c1c',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {deletingLeaveId === viewingLeaveRequest.id ? 'Đang xóa...' : '🗑️ Xóa đơn này'}
+                </button>
                 <button
                   type="button"
                   className="back-button secondary"
