@@ -1601,32 +1601,79 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setMessage(`Đã chuyển "${getProfileLabel(assignment.user_id)}" sang chấm điểm cho Tổ ${newGroup}.`)
   }
 
-  async function handleRotateCrossGrading() {
+     async function handleRotateCrossGrading() {
     if (assignments.length === 0 || groupCount < 2) return
     setIsRotatingAssignments(true)
     setMessage('')
     try {
-      const updates = assignments.map((a) => {
-        const matchedStudent = getStudentByProfile(a.user_id)
-        const ownGroup = matchedStudent ? matchedStudent.group_number : null
-        let nextGroup = (Number(a.assigned_group) % groupCount) + 1
-        if (ownGroup && nextGroup === ownGroup) nextGroup = (nextGroup % groupCount) + 1
-        return { id: a.id, assigned_group: nextGroup }
+      const ordered = [...assignments].sort((a, b) => {
+        const stA = getStudentByProfile(a.user_id)
+        const stB = getStudentByProfile(b.user_id)
+        const ownA = stA ? Number(stA.group_number) : 999
+        const ownB = stB ? Number(stB.group_number) : 999
+        return ownA !== ownB ? ownA - ownB : getProfileLabel(a.user_id).localeCompare(getProfileLabel(b.user_id))
       })
+
+      // Dãy cơ sở: mỗi tổ chấm chính tổ mình (1, 2, 3, 4...)
+      const baseCycle = ordered.map((a, idx) => {
+        const st = getStudentByProfile(a.user_id)
+        const ownGroup = st ? Number(st.group_number) : (idx % groupCount) + 1
+        return ownGroup >= 1 && ownGroup <= groupCount ? ownGroup : (idx % groupCount) + 1
+      })
+
+      const currentTargets = ordered.map((a) => Number(a.assigned_group))
+      const cycleLength = ordered.length
+
+      // Tìm xem trạng thái hiện tại đang ở bước xoay nào (0 = tự chấm ban đầu, 1..cycleLength-1 = các bước xoay)
+      let currentStep = 0
+      for (let s = 0; s < cycleLength; s++) {
+        const candidate = baseCycle.map((_, idx) => baseCycle[(idx + s) % cycleLength])
+        if (candidate.every((val, i) => val === currentTargets[i])) {
+          currentStep = s
+          break
+        }
+      }
+
+      // Mỗi lần bấm tiến thêm 1 bước; sau đủ chu kỳ sẽ quay về bước 0 (mỗi tổ tự chấm tổ mình)
+      const nextStep = (currentStep + 1) % cycleLength
+      const nextTargets = baseCycle.map((_, idx) => baseCycle[(idx + nextStep) % cycleLength])
+
+      const updates = ordered.map((a, idx) => ({
+        id: a.id,
+        assigned_group: nextTargets[idx],
+      }))
+
       const results = await Promise.all(
-        updates.map((u) => supabase.from('grading_assignments').update({ assigned_group: u.assigned_group }).eq('id', u.id).select().single())
+        updates.map((u) =>
+          supabase
+            .from('grading_assignments')
+            .update({ assigned_group: u.assigned_group })
+            .eq('id', u.id)
+            .select()
+            .single()
+        )
       )
       const firstError = results.find((r) => r.error)?.error
       if (firstError) throw firstError
+
       const updatedMap = new Map(results.map((r) => [r.data.id, r.data]))
       setAssignments((prev) => prev.map((a) => updatedMap.get(a.id) || a))
-      setMessage('Đã xoay vòng chấm chéo cho toàn bộ Ban cán sự thành công!')
+
+      if (nextStep === 0) {
+        setMessage('Đã hoàn tất 1 chu kỳ xoay vòng — quay về trạng thái ban đầu (mỗi tổ tự chấm tổ mình)!')
+      } else {
+        setMessage(`Đã xoay vòng chấm chéo (Bước ${nextStep}/${cycleLength - 1} chấm chéo, sau đó về ban đầu).`)
+      }
     } catch (err) {
       setMessage('Không thể xoay vòng chấm chéo: ' + (err.message || 'Vui lòng thử lại.'))
     } finally {
       setIsRotatingAssignments(false)
     }
   }
+
+
+
+
 
   async function handleRevokeAssignment(assignment) {
     if (!window.confirm('Bạn có chắc muốn thu hồi quyền chấm điểm của tài khoản này không?')) return
