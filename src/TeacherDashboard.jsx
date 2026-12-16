@@ -226,6 +226,10 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [reviewingLeaveId, setReviewingLeaveId] = useState(null)
   const [deletingLeaveId, setDeletingLeaveId] = useState(null)
   const [viewingLeaveRequest, setViewingLeaveRequest] = useState(null)
+    const [replyingLeaveId, setReplyingLeaveId] = useState(null)
+  const [leaveReplyDraft, setLeaveReplyDraft] = useState('')
+  const [isSavingLeaveReply, setIsSavingLeaveReply] = useState(false)
+
   const [replyingFeedbackId, setReplyingFeedbackId] = useState(null)
   const [replyDraftText, setReplyDraftText] = useState('')
   const [isSendingReply, setIsSendingReply] = useState(false)
@@ -809,21 +813,39 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setMessage('Đã xóa ý kiến.')
   }
 
-  async function handleReviewLeaveRequest(reqItem, decision) {
+    async function handleReviewLeaveRequest(reqItem, decision, customNote = '') {
     setReviewingLeaveId(reqItem.id)
     setMessage('')
     try {
+      const cleanNote = customNote.trim()
+      const defaultNote =
+        decision === 'APPROVED'
+          ? 'Đã duyệt – tự động khớp điểm danh P'
+          : 'Chưa chấp nhận đơn xin phép – vui lòng trao đổi thêm với GVCN.'
+      const noteToSend = cleanNote || reqItem.teacher_reply || defaultNote
+
       const { data, error } = await supabase.rpc('review_leave_request_by_teacher', {
         p_request_id: Number(reqItem.id),
         p_decision: decision,
-        p_teacher_note: decision === 'APPROVED' ? 'Đã duyệt – tự động khớp điểm danh P' : 'Chưa phù hợp',
+        p_teacher_note: noteToSend,
       })
       if (error) throw error
       if (!data?.ok) {
         setMessage(data?.error || 'Không xử lý được đơn xin phép.')
         return
       }
-      const updated = data.request || { ...reqItem, status: decision }
+
+      if (cleanNote) {
+        await supabase
+          .from('leave_requests')
+          .update({ teacher_reply: cleanNote })
+          .eq('id', reqItem.id)
+      }
+
+      const updated = {
+        ...(data.request || { ...reqItem, status: decision }),
+        teacher_reply: cleanNote || data.request?.teacher_reply || reqItem.teacher_reply || null,
+      }
       setLeaveRequests((prev) => prev.map((r) => (r.id === reqItem.id ? updated : r)))
 
       if (decision === 'APPROVED' && activeClass && students.length > 0) {
@@ -838,7 +860,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setMessage(
         decision === 'APPROVED'
           ? `Đã duyệt đơn nghỉ ngày ${formatVNDate(reqItem.leave_date)} (${reqItem.session_label}) của "${st?.full_name || 'HS'}" và tự khớp điểm danh P!`
-          : `Đã đánh dấu Không duyệt đơn của "${st?.full_name || 'HS'}".`
+          : `Đã đánh dấu Không duyệt đơn của "${st?.full_name || 'HS'}"${cleanNote ? ` kèm phản hồi: "${cleanNote}"` : ''}.`
       )
     } catch (err) {
       setMessage('Lỗi duyệt đơn: ' + (err.message || 'Vui lòng thử lại.'))
@@ -846,6 +868,84 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setReviewingLeaveId(null)
     }
   }
+
+  function handleOpenLeaveReply(reqItem) {
+    if (replyingLeaveId === reqItem.id) {
+      setReplyingLeaveId(null)
+      setLeaveReplyDraft('')
+      return
+    }
+    setReplyingLeaveId(reqItem.id)
+    setLeaveReplyDraft(reqItem.teacher_reply || '')
+  }
+
+  async function handleSaveLeaveReply(reqItem) {
+    if (!reqItem?.id) return
+    const text = leaveReplyDraft.trim()
+    if (!text) {
+      setMessage('Vui lòng nhập nội dung phản hồi trước khi lưu.')
+      return
+    }
+    setIsSavingLeaveReply(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('leave_requests')
+        .update({ teacher_reply: text })
+        .eq('id', reqItem.id)
+        .select()
+        .single()
+      if (error) throw error
+
+      const merged = data || { ...reqItem, teacher_reply: text }
+      setLeaveRequests((prev) => prev.map((r) => (r.id === reqItem.id ? merged : r)))
+      if (viewingLeaveRequest?.id === reqItem.id) {
+        setViewingLeaveRequest(merged)
+      }
+      setReplyingLeaveId(null)
+      setLeaveReplyDraft('')
+      const st = getStudentInfo(reqItem.student_id)
+      setMessage(`Đã lưu phản hồi đơn xin phép của "${st?.full_name || 'HS'}".`)
+    } catch (err) {
+      setMessage('Không lưu được phản hồi đơn: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingLeaveReply(false)
+    }
+  }
+
+  async function handleClearLeaveReply(reqItem) {
+    if (!reqItem?.id) return
+    const st = getStudentInfo(reqItem.student_id)
+    if (!window.confirm(`Xóa phản hồi của GVCN trên đơn xin phép của "${st?.full_name || 'HS'}"?`)) return
+
+    setIsSavingLeaveReply(true)
+    setMessage('')
+    try {
+      const { data, error } = await supabase
+        .from('leave_requests')
+        .update({ teacher_reply: null })
+        .eq('id', reqItem.id)
+        .select()
+        .single()
+      if (error) throw error
+
+      const merged = data || { ...reqItem, teacher_reply: null }
+      setLeaveRequests((prev) => prev.map((r) => (r.id === reqItem.id ? merged : r)))
+      if (viewingLeaveRequest?.id === reqItem.id) {
+        setViewingLeaveRequest(merged)
+      }
+      if (replyingLeaveId === reqItem.id) {
+        setReplyingLeaveId(null)
+        setLeaveReplyDraft('')
+      }
+      setMessage(`Đã xóa phản hồi đơn xin phép của "${st?.full_name || 'HS'}".`)
+    } catch (err) {
+      setMessage('Không xóa được phản hồi đơn: ' + (err.message || 'Vui lòng thử lại.'))
+    } finally {
+      setIsSavingLeaveReply(false)
+    }
+  }
+
 
   async function handleDeleteLeaveRequest(reqItem) {
     if (!reqItem?.id) return
@@ -2903,12 +3003,73 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                         flexWrap: 'wrap',
                       }}
                     >
-                      <div style={{ fontSize: '13.5px' }}>
+                      <div style={{ fontSize: '13.5px', flex: '1 1 320px' }}>
                         <div>
                           <strong>{st?.full_name || `HS #${reqItem.student_id}`}</strong>
                           {st?.group_number ? ` (Tổ ${st.group_number})` : ''} · Nghỉ <strong>{formatVNDate(reqItem.leave_date)}</strong> · <strong>{reqItem.session_label}</strong>
                         </div>
                         <div style={{ marginTop: '4px', color: '#334155' }}>Lý do: {reqItem.reason}</div>
+                        {reqItem.teacher_reply && (
+                          <div
+                            style={{
+                              marginTop: '6px',
+                              padding: '6px 10px',
+                              borderRadius: '8px',
+                              background: reqItem.status === 'REJECTED' ? '#fef2f2' : '#f1f5f9',
+                              borderLeft: `3px solid ${reqItem.status === 'REJECTED' ? '#dc2626' : '#0284c7'}`,
+                              color: '#1e293b',
+                              fontSize: '13px',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '10px',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <div style={{ flex: 1, minWidth: '200px', whiteSpace: 'pre-wrap' }}>
+                              <strong>Phản hồi của GVCN:</strong> {reqItem.teacher_reply}
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                              <button
+                                type="button"
+                                disabled={isSavingLeaveReply}
+                                onClick={() => {
+                                  setReplyingLeaveId(reqItem.id)
+                                  setLeaveReplyDraft(reqItem.teacher_reply || '')
+                                }}
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #0284c7',
+                                  background: '#e0f2fe',
+                                  color: '#0369a1',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                ✏️ Sửa
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingLeaveReply}
+                                onClick={() => handleClearLeaveReply(reqItem)}
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #fca5a5',
+                                  background: '#fee2e2',
+                                  color: '#b91c1c',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                🗑️ Xóa phản hồi
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {reqItem.status === 'PENDING' ? (
@@ -2929,6 +3090,30 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                             style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #fca5a5', background: '#fee2e2', color: '#b91c1c', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
                           >
                             ✕ Từ chối
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (replyingLeaveId === reqItem.id) {
+                                setReplyingLeaveId(null)
+                                setLeaveReplyDraft('')
+                              } else {
+                                setReplyingLeaveId(reqItem.id)
+                                setLeaveReplyDraft(reqItem.teacher_reply || '')
+                              }
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #f59e0b',
+                              background: replyingLeaveId === reqItem.id ? '#fef3c7' : '#fffbeb',
+                              color: '#b45309',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {reqItem.teacher_reply ? '✏️ Sửa phản hồi' : '💬 Phản hồi'}
                           </button>
                           <button
                             type="button"
@@ -2980,6 +3165,30 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           </span>
                           <button
                             type="button"
+                            onClick={() => {
+                              if (replyingLeaveId === reqItem.id) {
+                                setReplyingLeaveId(null)
+                                setLeaveReplyDraft('')
+                              } else {
+                                setReplyingLeaveId(reqItem.id)
+                                setLeaveReplyDraft(reqItem.teacher_reply || '')
+                              }
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #f59e0b',
+                              background: replyingLeaveId === reqItem.id ? '#fef3c7' : '#fffbeb',
+                              color: '#b45309',
+                              fontWeight: 600,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {reqItem.teacher_reply ? '✏️ Sửa phản hồi' : '💬 Phản hồi'}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setViewingLeaveRequest(reqItem)}
                             style={{
                               padding: '6px 12px',
@@ -3013,13 +3222,113 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                           </button>
                         </div>
                       )}
+
+                      {replyingLeaveId === reqItem.id && (
+                        <div
+                          style={{
+                            flexBasis: '100%',
+                            marginTop: '8px',
+                            paddingTop: '10px',
+                            borderTop: '1px dashed #cbd5e1',
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                            {[
+                              'Chưa đủ thông tin xác nhận, phụ huynh/HS vui lòng liên hệ GVCN.',
+                              'Đơn gửi trễ so với quy định lớp, đề nghị lưu ý thêm cho lần sau.',
+                              'Chưa thể chấp nhận nghỉ buổi này, cần trao đổi trực tiếp với GVCN.',
+                            ].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setLeaveReplyDraft(preset)}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: '999px',
+                                  border: '1px solid #cbd5e1',
+                                  background: '#ffffff',
+                                  color: '#475569',
+                                  fontSize: '12px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                + {preset.slice(0, 32)}...
+                              </button>
+                            ))}
+                          </div>
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                            <input
+                              type="text"
+                              value={leaveReplyDraft}
+                              onChange={(e) => setLeaveReplyDraft(e.target.value)}
+                              placeholder="Nhập lý do hoặc lời phản hồi gửi phụ huynh / học sinh..."
+                              style={{
+                                flex: '1 1 260px',
+                                padding: '7px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #94a3b8',
+                                fontSize: '13px',
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="primary-btn"
+                              disabled={isSavingLeaveReply}
+                              onClick={() => handleSaveLeaveReply(reqItem)}
+                              style={{ padding: '7px 14px', fontSize: '13px' }}
+                            >
+                              {isSavingLeaveReply ? 'Đang lưu...' : 'Lưu phản hồi'}
+                            </button>
+                            {reqItem.teacher_reply && (
+                              <button
+                                type="button"
+                                disabled={isSavingLeaveReply}
+                                onClick={() => handleClearLeaveReply(reqItem)}
+                                style={{
+                                  padding: '7px 12px',
+                                  borderRadius: '8px',
+                                  border: '1px solid #fca5a5',
+                                  background: '#fee2e2',
+                                  color: '#b91c1c',
+                                  fontSize: '13px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                🗑️ Xóa phản hồi
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyingLeaveId(null)
+                                setLeaveReplyDraft('')
+                              }}
+                              style={{
+                                padding: '7px 12px',
+                                borderRadius: '8px',
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: '13px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
+
+                  
                   )
                 })}
             </div>
           )}
         </div>
       )}
+
 
       {activeTab === 'feedbacks' && activeClass && (
         <div className="panel" style={{ marginBottom: '20px', borderLeft: '4px solid #0284c7' }}>

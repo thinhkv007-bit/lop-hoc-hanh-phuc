@@ -1544,11 +1544,28 @@ export default function MemberDashboard({
                             </div>
                           </div>
                           <div style={{ marginTop: '4px', color: '#334155', whiteSpace: 'pre-wrap' }}>{lr.reason}</div>
-                          {lr.teacher_note && (
+                                                   {lr.teacher_note && (
                             <div style={{ marginTop: '4px', fontSize: '12.5px', color: '#0369a1' }}>
                               Lời nhắn GVCN: {lr.teacher_note}
                             </div>
                           )}
+                          {lr.teacher_reply && (
+                            <div
+                              style={{
+                                marginTop: '6px',
+                                padding: '7px 10px',
+                                borderRadius: '6px',
+                                background: lr.status === 'REJECTED' ? '#fef2f2' : '#f0fdf4',
+                                border: `1px solid ${lr.status === 'REJECTED' ? '#fecaca' : '#bbf7d0'}`,
+                                color: lr.status === 'REJECTED' ? '#991b1b' : '#14532d',
+                                fontSize: '12.5px',
+                                whiteSpace: 'pre-wrap',
+                              }}
+                            >
+                              <strong>💬 Phản hồi của GVCN:</strong> {lr.teacher_reply}
+                            </div>
+                          )}
+
                         </>
                       )}
                     </div>
