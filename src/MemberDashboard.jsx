@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabaseClient'
 
 function formatVNDate(ymd) {
@@ -91,7 +91,9 @@ function getMonthBucket(ymd) {
 
 function PersonalProgressChart({ scoreLogs }) {
   const [periodMode, setPeriodMode] = useState('week')
+  const [weekRangeMode, setWeekRangeMode] = useState('recent8')
   const [activeBucketKey, setActiveBucketKey] = useState('')
+  const scrollBoxRef = useRef(null)
 
   const buckets = useMemo(() => {
     const map = new Map()
@@ -128,16 +130,26 @@ function PersonalProgressChart({ scoreLogs }) {
     })
   }, [scoreLogs, periodMode])
 
+  const visibleBuckets = useMemo(() => {
+    if (periodMode === 'week' && weekRangeMode === 'recent8') {
+      return buckets.slice(-8)
+    }
+    return buckets
+  }, [buckets, periodMode, weekRangeMode])
+
   const selectedBucket = useMemo(() => {
-    if (buckets.length === 0) return null
+    if (visibleBuckets.length === 0) return null
     if (activeBucketKey) {
       const found = buckets.find((b) => b.key === activeBucketKey)
       if (found) return found
     }
-    return buckets[buckets.length - 1]
-  }, [buckets, activeBucketKey])
+    return visibleBuckets[visibleBuckets.length - 1]
+  }, [buckets, visibleBuckets, activeBucketKey])
 
-  const svgWidth = Math.max(460, buckets.length * 88 + 70)
+  const isWeekAll = periodMode === 'week' && weekRangeMode === 'all'
+  const svgWidth = isWeekAll
+    ? Math.max(680, visibleBuckets.length * 88 + 70)
+    : Math.max(460, visibleBuckets.length * 88 + 70)
   const svgHeight = 220
   const padLeft = 44
   const padRight = 24
@@ -146,7 +158,7 @@ function PersonalProgressChart({ scoreLogs }) {
   const plotW = svgWidth - padLeft - padRight
   const plotH = svgHeight - padTop - padBottom
 
-  const rawValues = buckets.map((b) => b.total)
+  const rawValues = visibleBuckets.map((b) => b.total)
   const maxVal = Math.max(10, ...rawValues, 0)
   const minVal = Math.min(0, ...rawValues)
   const span = Math.max(10, maxVal - minVal)
@@ -156,16 +168,22 @@ function PersonalProgressChart({ scoreLogs }) {
   }
 
   const zeroY = yForValue(0)
-  const slotW = buckets.length > 0 ? plotW / buckets.length : plotW
+  const slotW = visibleBuckets.length > 0 ? plotW / visibleBuckets.length : plotW
   const barW = Math.min(36, Math.max(18, slotW * 0.46))
 
-  const linePoints = buckets
+  const linePoints = visibleBuckets
     .map((b, idx) => {
       const cx = padLeft + idx * slotW + slotW / 2
       const cy = yForValue(b.total)
       return `${cx},${cy}`
     })
     .join(' ')
+
+  useEffect(() => {
+    if (isWeekAll && scrollBoxRef.current) {
+      scrollBoxRef.current.scrollLeft = scrollBoxRef.current.scrollWidth
+    }
+  }, [isWeekAll, visibleBuckets.length])
 
   const unitWord = periodMode === 'week' ? 'tuần' : 'tháng'
 
@@ -178,10 +196,55 @@ function PersonalProgressChart({ scoreLogs }) {
           </h3>
           <p className="subtitle" style={{ margin: '4px 0 0' }}>
             Bấm vào cột để xem chi tiết từng {unitWord}
+            {periodMode === 'week' && buckets.length > 8 && weekRangeMode === 'recent8'
+              ? ` · Đang hiển thị 8/${buckets.length} tuần gần nhất`
+              : ''}
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '6px' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          {periodMode === 'week' && buckets.length > 8 && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setWeekRangeMode('recent8')
+                  setActiveBucketKey('')
+                }}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: weekRangeMode === 'recent8' ? '1px solid #5b21b6' : '1px solid #cbd5e1',
+                  background: weekRangeMode === 'recent8' ? '#ede9fe' : '#ffffff',
+                  color: weekRangeMode === 'recent8' ? '#5b21b6' : '#334155',
+                }}
+              >
+                8 tuần gần nhất
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWeekRangeMode('all')
+                  setActiveBucketKey('')
+                }}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: weekRangeMode === 'all' ? '1px solid #5b21b6' : '1px solid #cbd5e1',
+                  background: weekRangeMode === 'all' ? '#ede9fe' : '#ffffff',
+                  color: weekRangeMode === 'all' ? '#5b21b6' : '#334155',
+                }}
+              >
+                Cả kỳ
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -223,18 +286,22 @@ function PersonalProgressChart({ scoreLogs }) {
         </div>
       </div>
 
-      {buckets.length === 0 ? (
+      {visibleBuckets.length === 0 ? (
         <div style={{ fontSize: '13.5px', color: '#64748b', padding: '8px 0' }}>
           Chưa có dữ liệu điểm rèn luyện để vẽ biểu đồ.
         </div>
       ) : (
         <>
-          <div style={{ overflowX: 'auto', paddingBottom: '4px' }}>
+          <div ref={scrollBoxRef} style={{ overflowX: 'auto', paddingBottom: '4px' }}>
             <svg
               width={svgWidth}
               height={svgHeight}
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
+              style={{
+                display: 'block',
+                height: 'auto',
+                ...(isWeekAll ? { minWidth: `${svgWidth}px` } : { maxWidth: '100%' }),
+              }}
             >
               <line
                 x1={padLeft}
@@ -261,7 +328,7 @@ function PersonalProgressChart({ scoreLogs }) {
                 {maxVal > 0 ? `+${maxVal}` : maxVal}
               </text>
 
-              {buckets.map((b, idx) => {
+              {visibleBuckets.map((b, idx) => {
                 const cx = padLeft + idx * slotW + slotW / 2
                 const cy = yForValue(b.total)
                 const isPositive = b.total >= 0
@@ -328,7 +395,7 @@ function PersonalProgressChart({ scoreLogs }) {
                 )
               })}
 
-              {buckets.length > 1 && (
+              {visibleBuckets.length > 1 && (
                 <polyline
                   fill="none"
                   stroke="#7c3aed"
@@ -336,7 +403,7 @@ function PersonalProgressChart({ scoreLogs }) {
                   points={linePoints}
                 />
               )}
-              {buckets.map((b, idx) => {
+              {visibleBuckets.map((b, idx) => {
                 const cx = padLeft + idx * slotW + slotW / 2
                 const cy = yForValue(b.total)
                 const isSelected = selectedBucket?.key === b.key
@@ -405,6 +472,7 @@ function PersonalProgressChart({ scoreLogs }) {
     </div>
   )
 }
+
 
 export default function MemberDashboard({
   memberData,
