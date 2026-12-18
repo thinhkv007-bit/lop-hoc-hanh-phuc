@@ -207,6 +207,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [annImageInfo, setAnnImageInfo] = useState('')
   const [annVideoUrlInput, setAnnVideoUrlInput] = useState('')
   const [annPinnedInput, setAnnPinnedInput] = useState(true)
+  const [annDateInput, setAnnDateInput] = useState(() => toLocalYMD())
   const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false)
   const [annFilterCategory, setAnnFilterCategory] = useState('ALL')
   const [annSortMode, setAnnSortMode] = useState('NEWEST')
@@ -218,6 +219,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
   const [editAnnImageInfo, setEditAnnImageInfo] = useState('')
   const [editAnnVideoUrl, setEditAnnVideoUrl] = useState('')
   const [editAnnPinned, setEditAnnPinned] = useState(true)
+  const [editAnnDate, setEditAnnDate] = useState(() => toLocalYMD())
   const [isUpdatingAnnouncement, setIsUpdatingAnnouncement] = useState(false)
   const [feedbacks, setFeedbacks] = useState([])
   const [feedbackFilter, setFeedbackFilter] = useState('ALL')
@@ -569,13 +571,18 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setAnnImageInfo(nextList.length > 0 ? `Đang chọn ${nextList.length}/${MAX_ANN_IMAGES} ảnh gọn nhẹ` : '')
   }
 
-  async function handleCreateAnnouncement(e) {
+    async function handleCreateAnnouncement(e) {
     e.preventDefault()
     if (!activeClass) return
     const formattedTitle = applyCategoryPrefix(annTitleInput, annCategoryInput)
     const cleanContent = annContentInput.trim()
     const cleanVideoUrl = annVideoUrlInput.trim()
     if (!formattedTitle || !cleanContent) return
+
+    // Đổi ngày thầy chọn (YYYY-MM-DD) sang mốc thời gian lưu ở Supabase
+    const createdAtIso = annDateInput
+      ? new Date(`${annDateInput}T08:00:00+07:00`).toISOString()
+      : new Date().toISOString()
 
     setIsSavingAnnouncement(true)
     setMessage('')
@@ -591,17 +598,28 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
             video_url: cleanVideoUrl || null,
             is_pinned: Boolean(annPinnedInput),
             created_by: teacherId,
+            created_at: createdAtIso, // <-- Dòng mới thêm
           },
         ])
         .select()
         .single()
       if (error) throw error
-      setAnnouncements((prev) => [data, ...prev])
+
+      // Sắp xếp lại: ưu tiên bài ghim, sau đó theo ngày đăng mới nhất
+      setAnnouncements((prev) =>
+        [data, ...prev].sort(
+          (a, b) =>
+            Number(b.is_pinned) - Number(a.is_pinned) ||
+            (b.created_at || '').localeCompare(a.created_at || '')
+        )
+      )
+
       setAnnTitleInput('')
       setAnnContentInput('')
       setAnnImageList([])
       setAnnImageInfo('')
       setAnnVideoUrlInput('')
+      setAnnDateInput(toLocalYMD()) // <-- Reset ô ngày về hôm nay
       setAnnPinnedInput(true)
       setMessage('Đã đăng bài lên Bảng tin của lớp thành công!')
     } catch (err) {
@@ -611,7 +629,8 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     }
   }
 
-  function handleStartEditAnnouncement(ann) {
+
+   function handleStartEditAnnouncement(ann) {
     const existingImgs = parseAnnouncementImages(ann.image_url)
     setEditingAnnouncementId(ann.id)
     setEditAnnCategory(detectAnnouncementCategory(ann))
@@ -621,8 +640,10 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setEditAnnImageInfo(existingImgs.length > 0 ? `Đang dùng ${existingImgs.length}/${MAX_ANN_IMAGES} ảnh` : '')
     setEditAnnVideoUrl(ann.video_url || '')
     setEditAnnPinned(Boolean(ann.is_pinned))
+    setEditAnnDate(ann.created_at ? toLocalYMD(new Date(ann.created_at)) : toLocalYMD()) // <-- Dòng mới thêm
     setMessage('')
   }
+
 
   function handleCancelEditAnnouncement() {
     setEditingAnnouncementId(null)
@@ -665,12 +686,16 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
     setEditAnnImageInfo(nextList.length > 0 ? `Đang có ${nextList.length}/${MAX_ANN_IMAGES} ảnh gọn nhẹ` : '')
   }
 
-  async function handleSaveEditAnnouncement(e, ann) {
+    async function handleSaveEditAnnouncement(e, ann) {
     e.preventDefault()
     const formattedTitle = applyCategoryPrefix(editAnnTitle, editAnnCategory)
     const cleanContent = editAnnContent.trim()
     const cleanVideoUrl = editAnnVideoUrl.trim()
     if (!formattedTitle || !cleanContent) return
+
+    const updatedCreatedAt = editAnnDate
+      ? new Date(`${editAnnDate}T08:00:00+07:00`).toISOString()
+      : ann.created_at
 
     setIsUpdatingAnnouncement(true)
     setMessage('')
@@ -683,13 +708,20 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
           image_url: serializeAnnouncementImages(editAnnImageList),
           video_url: cleanVideoUrl || null,
           is_pinned: Boolean(editAnnPinned),
+          created_at: updatedCreatedAt,
         })
         .eq('id', ann.id)
         .select()
         .single()
       if (error) throw error
       setAnnouncements((prev) =>
-        prev.map((item) => (item.id === ann.id ? data : item))
+        prev
+          .map((item) => (item.id === ann.id ? data : item))
+          .sort(
+            (a, b) =>
+              Number(b.is_pinned) - Number(a.is_pinned) ||
+              (b.created_at || '').localeCompare(a.created_at || '')
+          )
       )
       handleCancelEditAnnouncement()
       setMessage('Đã cập nhật bài đăng thành công!')
@@ -699,6 +731,7 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
       setIsUpdatingAnnouncement(false)
     }
   }
+
 
   async function handleTogglePinAnnouncement(ann) {
     setMessage('')
@@ -2705,6 +2738,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                 ))}
               </div>
             )}
+            <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', fontSize: '13.5px', color: '#334155' }}>
+              <span>📅 Ngày đăng hiển thị:</span>
+              <input
+                type="date"
+                value={annDateInput}
+                onChange={(e) => setAnnDateInput(e.target.value)}
+                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff' }}
+              />
+            </label>
 
             <input
               type="url"
@@ -2859,6 +2901,15 @@ export default function TeacherDashboard({ currentUser, initialTab = 'home', onA
                             ))}
                           </div>
                         )}
+                        <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', fontSize: '13.5px', color: '#334155' }}>
+                          <span>📅 Ngày đăng hiển thị:</span>
+                          <input
+                            type="date"
+                            value={editAnnDate}
+                            onChange={(e) => setEditAnnDate(e.target.value)}
+                            style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff' }}
+                          />
+                        </label>
 
                         <input
                           type="url"
