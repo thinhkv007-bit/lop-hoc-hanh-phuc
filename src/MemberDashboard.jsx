@@ -1318,36 +1318,50 @@ export default function MemberDashboard({
               </div>
             </div>
 
-            {scoredDatesDesc.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' }}>
-                <span style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 600 }}>Các ngày đã chấm:</span>
-                {scoredDatesDesc.map((d) => {
-                  const isSelected = d === activeScoreDate
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => {
-                        setHasUserPickedDate(true)
-                        setSelectedScoreDate(d)
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '12.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        border: isSelected ? '1px solid #0284c7' : '1px solid #cbd5e1',
-                        background: isSelected ? '#0284c7' : '#f8fafc',
-                        color: isSelected ? '#ffffff' : '#334155',
-                      }}
-                    >
-                      {formatVNDate(d)}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+                       <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                flexWrap: 'wrap',
+                marginBottom: '12px',
+                fontSize: '12.5px',
+                color: '#64748b',
+              }}
+            >
+              <span>
+                Đã chấm <strong>{scoredDatesDesc.length}</strong> ngày trong kỳ
+                {scoredDatesDesc.length > 0 && (
+                  <>
+                    {' '}· Gần nhất: <strong>{formatVNDate(scoredDatesDesc[0])}</strong> · Sớm nhất:{' '}
+                    <strong>{formatVNDate(scoredDatesDesc[scoredDatesDesc.length - 1])}</strong>
+                  </>
+                )}
+              </span>
+              {latestScoredDate && activeScoreDate !== latestScoredDate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasUserPickedDate(false)
+                    setSelectedScoreDate(latestScoredDate)
+                  }}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: '999px',
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    color: '#0369a1',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Về ngày mới nhất
+                </button>
+              )}
+            </div>
+
+           
 
             <div className="table-wrap">
               <table className="data-table">
@@ -1358,7 +1372,8 @@ export default function MemberDashboard({
                   {dayLogs.length === 0 ? (
                     <tr>
                       <td colSpan="4" className="empty-cell">
-                        Chưa chấm điểm cho ngày {formatVNDate(activeScoreDate)}.
+                                                Ngày {formatVNDate(activeScoreDate)} chưa có dữ liệu chấm điểm. Hãy chọn một ngày khác trên lịch
+                        {latestScoredDate ? ` hoặc bấm "Ngày mới nhất" (${formatVNDate(latestScoredDate)}).` : '.'}
                       </td>
                     </tr>
                   ) : (
