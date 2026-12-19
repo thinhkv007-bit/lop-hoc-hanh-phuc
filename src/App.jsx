@@ -39,6 +39,178 @@ async function fetchCurrentUserProfile(user) {
   return data
 }
 const APP_HOME_URL = 'https://lop-hoc-hanh-phuc-phi.vercel.app'
+function ClassShareQrCard({ classInfo }) {
+  const canvasRef = useRef(null)
+  const [copied, setCopied] = useState(false)
+  const [qrReady, setQrReady] = useState(false)
+
+  const classCode = String(classInfo?.class_code || '').trim().toUpperCase()
+  const className = classInfo?.name || classCode
+  const classUrl = `${window.location.origin}/?lop=${encodeURIComponent(classCode)}`
+
+  useEffect(() => {
+    let active = true
+    if (!canvasRef.current || !classCode) return
+
+    QRCode.toCanvas(
+      canvasRef.current,
+      classUrl,
+      {
+        width: 148,
+        margin: 2,
+        errorCorrectionLevel: 'H',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      },
+      (err) => {
+        if (!active) return
+        if (err) {
+          setQrReady(false)
+          return
+        }
+
+        const ctx = canvasRef.current.getContext('2d')
+        if (ctx) {
+          const size = canvasRef.current.width
+          const box = Math.round(size * 0.22)
+          const pos = Math.round((size - box) / 2)
+
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(pos - 3, pos - 3, box + 6, box + 6)
+          ctx.font = `${Math.round(box * 0.72)}px "Apple Color Emoji", "Segoe UI Emoji", sans-serif`
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText('🏫', size / 2, size / 2 + 1)
+        }
+        setQrReady(true)
+      }
+    )
+
+    return () => {
+      active = false
+    }
+  }, [classCode, classUrl])
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(classUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  function handleDownloadPng() {
+    if (!canvasRef.current) return
+    const link = document.createElement('a')
+    link.href = canvasRef.current.toDataURL('image/png')
+    link.download = `qr-lop-${classCode.toLowerCase()}.png`
+    link.click()
+  }
+
+  return (
+    <section
+      aria-label={`Mã QR truy cập lớp ${className}`}
+      style={{
+        margin: '22px auto 10px',
+        padding: '16px 20px',
+        maxWidth: '640px',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '16px',
+        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '18px',
+        flexWrap: 'wrap',
+      }}
+    >
+      <div
+        style={{
+          padding: '6px',
+          background: '#ffffff',
+          border: '1px solid #cbd5e1',
+          borderRadius: '12px',
+          lineHeight: 0,
+        }}
+      >
+        <canvas ref={canvasRef} />
+      </div>
+
+      <div style={{ textAlign: 'left', flex: '1 1 300px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            marginBottom: '6px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontWeight: 700, fontSize: '15px', color: '#0f172a' }}>
+            📱 QUÉT MÃ QR TRUY CẬP NHANH
+          </span>
+          <span
+            style={{
+              fontSize: '12px',
+              fontWeight: 600,
+              padding: '3px 10px',
+              borderRadius: '999px',
+              background: '#f1f5f9',
+              color: '#334155',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            Lớp {className}
+          </span>
+        </div>
+
+        <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: '#475569', lineHeight: 1.45 }}>
+          Dùng camera điện thoại hoặc Zalo quét mã để cùng tham gia rèn luyện và tương tác lớp học.
+        </p>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            style={{
+              padding: '7px 14px',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              borderRadius: '8px',
+              border: 'none',
+              background: '#0284c7',
+              color: '#ffffff',
+              cursor: 'pointer',
+            }}
+          >
+            {copied ? 'Đã sao chép liên kết' : '🔗 Sao chép liên kết'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadPng}
+            disabled={!qrReady}
+            style={{
+              padding: '7px 14px',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#334155',
+              cursor: qrReady ? 'pointer' : 'not-allowed',
+            }}
+          >
+            ⬇ Tải mã QR (PNG)
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
 
 function AppShareQrCard() {
   const canvasRef = useRef(null)
@@ -1153,7 +1325,12 @@ function App() {
                 </span>
               </button>
             </div>
-            <AppShareQrCard />
+            {sharedClassInfo ? (
+             <ClassShareQrCard classInfo={sharedClassInfo} />
+            ) : (
+             <AppShareQrCard />
+            )}
+
             {selectedRole === 'teacher' && (
               <div className="login-modal">
                 <div className="login-box">
