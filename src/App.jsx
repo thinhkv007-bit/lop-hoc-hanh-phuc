@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import QRCode from 'qrcode'
 import { supabase } from './supabaseClient'
 import './App.css'
 import TeacherDashboard from './TeacherDashboard'
@@ -37,6 +38,142 @@ async function fetchCurrentUserProfile(user) {
   if (error) return null
   return data
 }
+const APP_HOME_URL = 'https://lop-hoc-hanh-phuc-phi.vercel.app'
+
+function AppShareQrCard() {
+  const canvasRef = useRef(null)
+  const [copied, setCopied] = useState(false)
+  const [qrReady, setQrReady] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!canvasRef.current) return
+    QRCode.toCanvas(
+      canvasRef.current,
+      APP_HOME_URL,
+      { width: 140, margin: 2, color: { dark: '#0f172a', light: '#ffffff' } },
+      (err) => {
+        if (!active) return
+        setQrReady(!err)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(APP_HOME_URL)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  function handleDownloadPng() {
+    if (!canvasRef.current) return
+    const link = document.createElement('a')
+    link.href = canvasRef.current.toDataURL('image/png')
+    link.download = 'qr-lop-hoc-hanh-phuc.png'
+    link.click()
+  }
+
+  return (
+    <section
+      aria-label="Mã QR truy cập ứng dụng"
+      style={{
+        margin: '22px auto 10px',
+        padding: '14px 18px',
+        maxWidth: '540px',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '14px',
+        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '16px',
+        flexWrap: 'wrap',
+      }}
+    >
+      <div
+        style={{
+          padding: '6px',
+          background: '#ffffff',
+          border: '1px solid #cbd5e1',
+          borderRadius: '10px',
+          lineHeight: 0,
+        }}
+      >
+        <canvas ref={canvasRef} />
+      </div>
+
+      <div style={{ textAlign: 'left', flex: '1 1 250px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+          <span style={{ fontWeight: 700, fontSize: '14.5px', color: '#0f172a' }}>
+            QUÉT MÃ QR TRUY CẬP NHANH
+          </span>
+          <span
+            style={{
+              fontSize: '11.5px',
+              fontWeight: 600,
+              padding: '2px 8px',
+              borderRadius: '999px',
+              background: '#e0f2fe',
+              color: '#0369a1',
+            }}
+          >
+            Cổng chung
+          </span>
+        </div>
+
+        <p style={{ margin: '0 0 10px', fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
+          Mở giao diện chung của ứng dụng <strong>Lớp học hạnh phúc</strong>; sau đó chọn vai trò hoặc nhập mã lớp để trải nghiệm.
+        </p>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            style={{
+              padding: '6px 12px',
+              fontSize: '12px',
+              fontWeight: 600,
+              borderRadius: '8px',
+              border: 'none',
+              background: '#0284c7',
+              color: '#ffffff',
+              cursor: 'pointer',
+            }}
+          >
+            {copied ? 'Đã sao chép liên kết' : 'Sao chép liên kết'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadPng}
+            disabled={!qrReady}
+            style={{
+              padding: '6px 12px',
+              fontSize: '12px',
+              fontWeight: 600,
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#334155',
+              cursor: qrReady ? 'pointer' : 'not-allowed',
+            }}
+          >
+            Tải mã QR (PNG)
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 
 function App() {
   const [selectedRole, setSelectedRole] = useState(null) // 'teacher' | 'leader' | 'member'
@@ -1016,7 +1153,7 @@ function App() {
                 </span>
               </button>
             </div>
-
+            <AppShareQrCard />
             {selectedRole === 'teacher' && (
               <div className="login-modal">
                 <div className="login-box">
